@@ -42,8 +42,15 @@
       '<span class="pv">' + Math.round(pct) + '</span></span>';
   }
 
+  function cardModel(x) {
+    if (x.model) return String(x.model);
+    if (x.models && x.models.length) return String(x.models[x.models.length - 1] || '');
+    return '';
+  }
+
   function sessRow(x, now) {
-    var i = toolIndex(x.tool), meta = [], displayTitle = x.alias || x.title;
+    var i = toolIndex(x.tool), meta = [], displayTitle = x.alias || x.title, llm = cardModel(x);
+    if (llm) meta.push(llm);
     meta.push(x.tool === 'Ollama' || (!x.tokens && (x.tool === 'Gemini' || x.tool === 'Antigravity')) ? x.prompts + ' pedidos' : k(x.tokens) + ' tokens');
     meta.push(dur(now - x.start));
     if (x.machine) meta.push(x.machine);
@@ -53,16 +60,17 @@
       (x.testFailed ? '<span class="rflag fail">✗ teste falhou</span>' : '') +
       '<span class="grow"></span>' + badge(x, now) + '<span class="chev">›</span></div>' +
       (displayTitle ? '<div class="ttl ell">' + esc(displayTitle) + '</div>' : '') +
-      '<div class="l3 row"><span class="grow">' + meta.join(' · ') + '</span>' + ctxPie(x) + '</div></button>';
+      '<div class="l3 row"><span class="grow ell">' + esc(meta.join(' · ')) + '</span>' + ctxPie(x) + '</div></button>';
   }
 
   // Cartão da grade principal (a lista de Recentes na gaveta continua em linhas). Só o essencial:
   // IA + projeto + contexto, estado + máquina, assunto e uso; o último pedido e o resto ficam na gaveta.
   function sessCard(x, now) {
-    var i = toolIndex(x.tool), meta = [], displayTitle = x.alias || x.title || x.lastPrompt;
+    var i = toolIndex(x.tool), meta = [], displayTitle = x.alias || x.title || x.lastPrompt, llm = cardModel(x);
     meta.push(x.tool === 'Ollama' || (!x.tokens && (x.tool === 'Gemini' || x.tool === 'Antigravity')) ? x.prompts + ' pedidos' : k(x.tokens) + ' tokens');
     meta.push(dur(now - x.start));
     if (x.group) meta.push('[' + x.group + ']');
+    var footHtml = (llm ? '<span class="cmodel" title="LLM: ' + esc(llm) + '">' + esc(llm) + '</span> · ' : '') + esc(meta.join(' · '));
     var ping = pings[x.id] && now - pings[x.id] < 3000 ? ' ping' : '';
     // Cada aviso anima uma vez; redesenhar o painel não reinicia o destaque.
     delete pings[x.id];
@@ -80,7 +88,7 @@
       // Assunto: o apelido/título da sessão ou, sem título, o último pedido
       (displayTitle ? '<div class="ttl ell">' + esc(displayTitle) + '</div>' : '') +
       lastMsg(x) +
-      '<div class="foot meta">' + meta.join(' · ') + '</div></div></button>';
+      '<div class="foot meta ell">' + footHtml + '</div></div></button>';
   }
 
   // Última mensagem numa linha: o seu pedido enquanto a IA trabalha (ou pede permissão);

@@ -112,7 +112,7 @@
             (sugg.length ? '⚡ Mais' : '⚡ Atalhos') + '</button>' +
           aiPickerHtml +
           '<span class="grow"></span>' +
-          (live ? '<span class="rtag lo">● ao vivo</span>' : '<span class="rtag">na fila</span>') +
+          (live ? '<span class="rtag lo" title="Entrega ao vivo">●<span class="rtag-txt"> ao vivo</span></span>' : '<span class="rtag" title="Entra na fila">●<span class="rtag-txt"> na fila</span></span>') +
           '<button type="button" class="send" id="sendReply" aria-label="Enviar resposta" title="Enviar" disabled>' + replyIcon('arrowUp') + '</button>' +
         '</div>' +
       '</div></div>';

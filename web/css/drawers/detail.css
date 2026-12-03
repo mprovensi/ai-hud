@@ -1,6 +1,8 @@
 /* Abas da gaveta (Conversa | Detalhes) e botão compacto Abrir no PC */
 .dstate { font-size: .84em; margin-bottom: 10px; -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-align-items: center; align-items: center; }
 .dstate .badge { margin: 2px 6px 2px 0; }
+.dstate .llm-chip { margin: 2px 6px 2px 0; padding: 2px 8px; border-radius: 99px; background: #1c2230; border: 1px solid #303a52;
+  color: #c8d6f5; font-family: Menlo, Consolas, monospace; font-size: .78em; font-weight: 600; max-width: 16em; white-space: nowrap; }
 .dstate-meta { margin: 2px 6px 2px 0; min-width: 4.5em; }
 .dstate-acts { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-flex-wrap: wrap; flex-wrap: wrap; margin: 2px 0; }
 .pcmini { margin: 2px 0 2px 6px; padding: .28em .65em; border-radius: 9px; background: #22293d; border: 1px solid #354166;
@@ -145,8 +147,8 @@
 .reply { margin-bottom: 10px; }
 .rtag { font-size: .72em; color: #8c92a2; white-space: nowrap; margin-right: 8px; }
 .rtag.lo { color: #5ea87e; }
-.qchips-btn { margin-left: 4px; padding: 0 9px; height: 32px; border-radius: 99px; background: transparent;
-  border: 1px solid #2b303d; font-size: .74em; font-weight: 600; color: #9ea4b2; white-space: nowrap; }
+.qchips-btn { margin-left: 6px; padding: 0 10px; height: 32px; min-height: 32px; min-width: 0; border-radius: 99px; background: transparent;
+  border: 1px solid #2b303d; font-size: .74em; font-weight: 600; color: #9ea4b2; white-space: nowrap; -webkit-flex-shrink: 0; flex-shrink: 0; }
 .qchips-btn.on { background: #232d3d; border-color: #5fb8a4; color: #e8eef5; }
 .rnote { font-size: .74em; color: #8d92a0; margin: 0 2px 7px; line-height: 1.4; }
 .rqueued { font-size: .84em; color: #d9a441; margin: 0 2px 7px; word-wrap: break-word; }
@@ -187,14 +189,14 @@
 .rform textarea { display: block; width: 100%; font: inherit; font-size: 16px; line-height: 1.45; color: #eef0f5;
   background: transparent; border: 0; border-radius: 0; padding: 3px 2px 6px; resize: none; -webkit-appearance: none; outline: none; }
 .rbar { -webkit-align-items: center; align-items: center; padding-top: 2px; }
-.rtool { width: 34px; height: 34px; padding: 0; margin-right: 4px; border-radius: 9px; background: transparent;
+.rtool { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; margin-right: 4px; border-radius: 9px; background: transparent;
   border: 0; color: #8c92a2; display: -webkit-inline-flex; display: inline-flex;
   -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center;
   -webkit-flex-shrink: 0; flex-shrink: 0; }
 .rtool .ico { width: 17px; height: 17px; display: block; }
 .rtool:active { background: #232836; color: #eef0f5; }
 .rtool:disabled { opacity: .45; }
-.send { width: 34px; height: 34px; padding: 0; border-radius: 10px; border: 0; background: #5fb8a4; color: #0e1413;
+.send { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 10px; border: 0; background: #5fb8a4; color: #0e1413;
   display: -webkit-inline-flex; display: inline-flex; -webkit-align-items: center; align-items: center;
   -webkit-justify-content: center; justify-content: center; -webkit-flex-shrink: 0; flex-shrink: 0; }
 .send .ico { width: 18px; height: 18px; stroke-width: 2.4; display: block; }

@@ -55,7 +55,15 @@
   #overlay .convpanel.has-q .convo { max-height: 30vh; }
   #overlay .msg { max-width: 98%; font-size: .88em; line-height: 1.44; padding: 7px 10px; margin-bottom: 6px; }
   #overlay .msg.me { max-width: 88%; }
-  #overlay .reply { padding: 7px 9px; margin-bottom: 0; }
+  #overlay .reply { padding: 4px 0 0; margin-bottom: 0; }
+  #overlay .rcomposer { padding: 8px 9px 7px; }
+  #overlay .rbar { -webkit-flex-wrap: wrap; flex-wrap: wrap; padding-top: 4px; }
+  #overlay .rtool { width: 32px; height: 32px; min-width: 32px; min-height: 32px; margin-right: 4px; }
+  #overlay .qchips-btn { margin: 2px 6px 2px 2px; padding: 0 10px; height: 32px; min-height: 32px; min-width: 0; }
+  #overlay .rai-wrap { margin: 2px 6px 2px 0; }
+  #overlay .rai-btn { height: 32px; min-height: 32px; padding: 0 9px; }
+  #overlay .rtag { margin-right: 6px; font-size: .72em; }
+  #overlay .send { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
   #overlay .rhead { margin-bottom: 4px; }
   #overlay .schips { margin-bottom: 5px; padding-bottom: 0; scrollbar-width: none; -ms-overflow-style: none; }
   #overlay .schips::-webkit-scrollbar { display: none; width: 0; height: 0; }
@@ -64,10 +72,12 @@
   #overlay .pcaction.stopturn { margin: 6px 0 0; padding: .48em; min-height: 40px; }
 }
 @media (max-width: 420px) {
-  /* Celular estreito (~360px): do "ao vivo" fica só a bolinha */
+  /* Celular estreito (~360px): do "ao vivo" fica só a bolinha para liberar espaço na barra de resposta */
   .top .stxt { display: none; }
   .top .btn { margin-left: 4px; padding: .3em .45em; }
   .top-actions .btn { margin-left: 0; }
+  #overlay .rtag-txt { display: none; }
+  #overlay .rtag { font-size: .88em; margin-right: 7px; }
 }
 body.read-large .dtitle, body.read-larger .dtitle { white-space: normal; word-wrap: break-word; }
 @media (prefers-reduced-motion: reduce) {

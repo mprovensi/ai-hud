@@ -510,7 +510,9 @@
       : '<span class="badge closed">encerrada ' + when(d.end) + '</span>';
     html += sessHead(d);
     var places = { vscode: 'VS Code', terminal: 'terminal', 'claude-desktop': 'app Claude', 'codex-desktop': 'app Codex', antigravity: 'Antigravity', 'antigravity-cli': 'terminal', 'gemini-cli': 'terminal', 'ollama-app': 'app Ollama', 'ollama-run': 'terminal' };
-    html += '<div class="dstate row">' + st + '<span class="muted grow ell dstate-meta">' + (pct ? 'ctx ' + pct + '% · ' : '') + dur(d.end - d.start) + '</span>' +
+    var activeLlm = d.models && d.models.length ? String(d.models[d.models.length - 1] || '') : '';
+    var llmChip = activeLlm ? '<span class="llm-chip ell" title="LLM em uso: ' + esc(d.models.join(', ')) + '">' + esc(activeLlm) + '</span>' : '';
+    html += '<div class="dstate row">' + st + llmChip + '<span class="muted grow ell dstate-meta">' + (pct ? 'ctx ' + pct + '% · ' : '') + dur(d.end - d.start) + '</span>' +
       '<div class="dstate-acts">' +
       (d.tool === 'Gemini' && d.where === 'antigravity' ? '<button type="button" class="pcmini assume-btn" id="assumeHud" title="Assumir esta conversa no celular/iPad agora via Handoff para o agy CLI">📱 Assumir</button>' : '') +
       (d.tool !== 'Ollama' ? '<button type="button" class="pcmini" id="openHandoffTop" title="Continuar esta sessão em outra IA (ex.: Gemini → Codex)">↪ Trocar IA</button>' : '') +
@@ -585,7 +587,7 @@
         (d.subagents > 0 ? stat(d.subagents + (d.subTokens ? ' <small class="muted">' + k(d.subTokens) + '</small>' : ''), 'subagentes') : stat(d.toolCalls, 'ferramentas usadas')) +
         '</div>' + (pct ? '<div class="ctx" style="margin-bottom:10px"><div class="fill" style="width:' + Math.min(100, pct) + '%;background:' + levelFill(pct) + '"></div></div>' : '');
       var origins = { 'gemini-cli': 'Gemini CLI', antigravity: 'Antigravity', 'antigravity-cli': 'Antigravity CLI' };
-      html += '<div class="dl"><span>Modelo</span><span>' + esc(d.models.join(', ') || '—') + '</span></div>';
+      html += '<div class="dl"><span>LLM / Modelo</span><span>' + esc(d.models.join(', ') || '—') + '</span></div>';
       if (origins[d.where]) html += '<div class="dl"><span>Origem</span><span>' + esc(origins[d.where]) + '</span></div>';
       if (d.cwd) html += '<div class="path" style="margin-top:8px">' + esc(d.cwd) + '</div>';
       if (d.files && d.files.length) {

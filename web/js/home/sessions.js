@@ -46,6 +46,7 @@
     var i = toolIndex(x.tool), meta = [], displayTitle = x.alias || x.title;
     meta.push(x.tool === 'Ollama' || (!x.tokens && (x.tool === 'Gemini' || x.tool === 'Antigravity')) ? x.prompts + ' pedidos' : k(x.tokens) + ' tokens');
     meta.push(dur(now - x.start));
+    if (x.machine) meta.push(x.machine);
     if (x.group) meta.push('[' + x.group + ']');
     return '<button class="sess b' + i + '" data-id="' + esc(x.id) + '">' +
       '<div class="row"><span class="proj ell">' + (x.pinned ? '★ ' : '') + esc(x.project) + '</span><span class="tool">' + esc(x.tool) + '</span>' +
@@ -56,7 +57,7 @@
   }
 
   // Cartão da grade principal (a lista de Recentes na gaveta continua em linhas). Só o essencial:
-  // IA + projeto + contexto, estado + PC, assunto e uso; o último pedido e o resto ficam na gaveta.
+  // IA + projeto + contexto, estado + máquina, assunto e uso; o último pedido e o resto ficam na gaveta.
   function sessCard(x, now) {
     var i = toolIndex(x.tool), meta = [], displayTitle = x.alias || x.title || x.lastPrompt;
     meta.push(x.tool === 'Ollama' || (!x.tokens && (x.tool === 'Gemini' || x.tool === 'Antigravity')) ? x.prompts + ' pedidos' : k(x.tokens) + ' tokens');
@@ -68,8 +69,10 @@
     return '<button class="card t' + i + (x.state === 'waiting' && !isSeen(x) ? ' waiting-card' : x.state === 'permission' ? ' perm-card' : x.state === 'closed' ? ' old-card' : '') + (x.testFailed ? ' test-card' : '') + ping + '" data-id="' + esc(x.id) + '"><div class="in">' +
       // Ícone da IA antes do nome da sessão; à direita, o anel do contexto
       '<div class="row">' + toolIcon(i) + '<span class="proj ell grow">' + (x.pinned ? '★ ' : '') + esc(x.project) + '</span>' + ctxPie(x) + '</div>' +
-      // Estado; o PC onde a sessão roda fica só na gaveta
-      '<div class="sub row">' + badge(x, now) + '<span class="grow"></span>' +
+      // Estado + máquina onde a sessão está rodando (à direita do chip de estado)
+      '<div class="sub row">' + badge(x, now) +
+      (x.machine ? '<span class="cmach ell" title="Máquina: ' + esc(x.machine) + '">🖥 ' + esc(x.machine) + '</span>' : '') +
+      '<span class="grow"></span>' +
       // Último teste da sessão falhou: confira a resposta da sessão
       (x.testFailed ? '<span class="rflag fail" title="O último teste rodado nesta sessão falhou">✗ teste falhou</span>' : '') +
       // Só o símbolo: ✉ resposta na fila, ↩ dá para responder ao vivo

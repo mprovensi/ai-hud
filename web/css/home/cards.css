@@ -37,8 +37,8 @@
 .card .sub { margin-top: 3px; }
 .card .sub .tool { font-size: .72em; color: #8d8d87; }
 .card .sub .badge { margin-left: 0; margin-right: 6px; -webkit-flex-shrink: 0; flex-shrink: 0; }
-.card .sub .cmach { font-size: .68em; color: #a5aec2; background: #1c202a; border: 1px solid #2d3344;
-  border-radius: 8px; padding: 1px 6px; margin-right: 4px; max-width: 11em; white-space: nowrap; }
+.card .sub .cmach { font-size: .7em; color: #9aa3b6; background: transparent; border: 0;
+  padding: 0; margin-right: 4px; max-width: 11em; white-space: nowrap; }
 .card .ttl { color: #d5d5cf; font-size: .82em; margin-top: 8px; }
 /* Última mensagem: uma linha pequena; "você" no seu pedido, ↳ na resposta da IA */
 .card .lmsg { font-size: .72em; color: #8d8d87; margin-top: 3px; }

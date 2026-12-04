@@ -341,6 +341,9 @@ export interface SessionDetail extends SessionCard {
   testRun?: { ok: boolean; command?: string; summary?: string; at?: number } | null;
   sharedSession?: SharedSessionInfo | null;
   quotaSuggestion?: QuotaHandoffSuggestion | null;
+  peerOffline?: boolean;
+  offlineReason?: string;
+  cachedAt?: number;
 }
 
 export interface MachineCaps {

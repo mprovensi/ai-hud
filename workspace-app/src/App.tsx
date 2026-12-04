@@ -19,7 +19,6 @@ import {
   Pencil,
   Plug,
   Plus,
-  RefreshCw,
   Search,
   Sparkles,
   Terminal,
@@ -37,7 +36,8 @@ import { ProjectRunControl } from './components/ProjectRunControl';
 import type { QuotaProvider } from './components/QuotaDrawer';
 import { WorkspaceHome } from './components/WorkspaceHome';
 import { Badge, Button, ModalFrame, StatusDot } from './ui';
-import type { Snapshot, WorkspaceEntity, WorkspaceIndex, WorkspaceSyncStatus } from './types';
+import type { Snapshot, WorkspaceEntity, WorkspaceIndex } from './types';
+import { version as APP_VERSION } from '../package.json';
 
 // Carregamento sob demanda das áreas pesadas (code-splitting do bundle)
 const CardEditor = lazy(() => import('./components/CardEditor').then((m) => ({ default: m.CardEditor })));
@@ -208,8 +208,6 @@ export function App() {
   const [activeSessionId, setActiveSessionId] = useState('');
   const [pendingLaunch, setPendingLaunch] = useState<PendingLaunchMeta | null>(null);
   const deepLinkAppliedRef = useRef(false);
-  const [syncSt, setSyncSt] = useState<WorkspaceSyncStatus | null>(null);
-  const [syncingNow, setSyncingNow] = useState(false);
 
   // Drag-and-drop para reordenar workspaces e projetos na sidebar (Item 1)
   const [dragSb, setDragSb] = useState<{ kind: 'group'; name: string } | { kind: 'entity'; id: string } | null>(null);
@@ -441,41 +439,9 @@ export function App() {
     }
   }, [notify]);
 
-  const loadSyncStatus = useCallback(async () => {
-    try {
-      setSyncSt(await api.getWorkspaceSync());
-    } catch {}
-  }, []);
-
-  const triggerSync = useCallback(async () => {
-    if (syncingNow) return;
-    let init = false;
-    let remote = '';
-    if (syncSt && !syncSt.isRepo) {
-      if (!window.confirm('Inicializar repositório Git em data/workspace/ para sincronizar entre máquinas?')) return;
-      init = true;
-      remote = window.prompt('URL do repositório Git remoto (opcional — pode configurar depois):', '') || '';
-    }
-    setSyncingNow(true);
-    try {
-      const r = await api.runWorkspaceSync({ init, remote: remote.trim() || undefined });
-      setSyncSt(r.status);
-      notify(r.pushed ? 'Workspace sincronizado com o remoto.' : r.committed ? 'Alterações salvas no Git local.' : 'Workspace já está atualizado.');
-      loadWorkspace();
-    } catch (e) {
-      notify((e as Error).message, true);
-      loadSyncStatus();
-    } finally {
-      setSyncingNow(false);
-    }
-  }, [syncingNow, syncSt, notify, loadWorkspace, loadSyncStatus]);
-
   useEffect(() => {
     loadWorkspace();
-    loadSyncStatus();
-    const id = window.setInterval(loadSyncStatus, 60000);
-    return () => window.clearInterval(id);
-  }, [loadWorkspace, loadSyncStatus]);
+  }, [loadWorkspace]);
 
   // Aplica deep link inicial (?project=<id>&session=<sid>&tab=<tab>) ao abrir por link direto ou "Abrir no PC"
   useEffect(() => {
@@ -933,7 +899,8 @@ export function App() {
       <header className="topbar">
         <button className="brand" onClick={() => setSelection(null)} title="Voltar para a tela inicial do AI Workspace">
           <img src="/workspace/favicon.png" alt="" width={20} height={20} style={{ borderRadius: 5, flexShrink: 0 }} />
-          AI Workspace
+          <span>AI Workspace</span>
+          <span className="brand-ver">v{APP_VERSION}</span>
         </button>
         <a className="pill-link" href={withToken('/')}>
           <LayoutDashboard size={13} /> HUD Clássico
@@ -975,31 +942,6 @@ export function App() {
               <span className="qdot" style={{ background: 'var(--gemini)' }} />
               Gemini <b>{gQ.primary}</b>
               {gQ.secondary && <><span className="q-sep">•</span><span className="q-sec">{gQ.secondary}</span></>}
-            </button>
-          )}
-          {syncSt && (
-            <button
-              className={`pill-link ${syncSt.conflicts.length ? 'danger' : ''}`}
-              onClick={triggerSync}
-              disabled={syncingNow}
-              title={syncSt.isRepo
-                ? `Git Sync (${syncSt.branch})${syncSt.remote ? ` · ${syncSt.remote}` : ' · somente local'}${syncSt.lastError ? ` · Erro: ${syncSt.lastError}` : ''}`
-                : 'Inicializar Git Sync do Workspace'}
-              style={{
-                borderColor: syncSt.conflicts.length ? 'var(--danger)' : (syncSt.dirty || syncSt.ahead || syncSt.behind) ? 'var(--warn)' : undefined,
-                color: syncSt.conflicts.length ? 'var(--danger)' : undefined,
-              }}
-            >
-              <RefreshCw size={12} className={syncingNow ? 'spin' : ''} />
-              {syncingNow
-                ? 'Sincronizando…'
-                : !syncSt.isRepo
-                  ? 'Git Sync'
-                  : syncSt.conflicts.length
-                    ? `Conflito (${syncSt.conflicts.length})`
-                    : (syncSt.dirty || syncSt.ahead || syncSt.behind)
-                      ? `Sync${syncSt.dirty ? ` ${syncSt.dirty}Δ` : ''}${syncSt.ahead ? ` ↑${syncSt.ahead}` : ''}${syncSt.behind ? ` ↓${syncSt.behind}` : ''}`
-                      : 'Sync OK'}
             </button>
           )}
           <span className={`status-pill ${online ? '' : 'off'}`}>
@@ -1557,6 +1499,7 @@ export function App() {
         {/* Right Live AI HUD Panel (Resizable) */}
         <LiveHudPane
           snapshot={snap}
+          entities={ws?.entities}
           projectId={selectedEntity?.id}
           projectTitle={selectedEntity?.title}
           binding={activeBinding}

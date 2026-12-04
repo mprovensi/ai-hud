@@ -48,6 +48,7 @@ const { createPermissions } = require('./actions/permissions');
 const { createFocus } = require('./actions/focus');
 const { createClose } = require('./actions/close');
 const { Peers } = require('./federation/peers');
+const { createPeerSessionCache } = require('./federation/session-cache');
 const { createWorkspacePeerSync } = require('./federation/workspace-peer-sync');
 const { createSend } = require('./api/utils');
 const { createStatic } = require('./api/static');
@@ -120,6 +121,7 @@ function createApp({
   const machineName = config.name || os.hostname();
   const fx = createFxTracker({ dataDir, config });
   const peers = new Peers(config.peers, path.join(dataDir, 'peer-ollamas.json'), path.join(dataDir, 'peer-cache.json'));
+  const peerSessionCache = createPeerSessionCache(path.join(dataDir, 'peer-sessions-cache.json'));
   const sharedSessionIndex = createSharedSessionIndex();
   let lastSharedIndex = null;
   let handoff = null;
@@ -237,7 +239,7 @@ function createApp({
       return buildSessionDetail(s, now, pendingInfo, { sharedCtx, quotas });
     },
     reply, launch, handoff, setProjectPin, sessionMeta, uploadAttachment, workspace, workspaceSync, workspacePeerSync, workspaceWorkflow, memory, mcp, skills, push, voice, terminal, ptyManager, pickFolder, openVsCode, filePreview, fileList, projectGit, projectGitCommit, projectRunner,
-    dataDir, config, capabilities, running, queue, permissions, getIdeListen, setIdeListen, focus, close: closeFn, peers, quotas, machineName,
+    dataDir, config, capabilities, running, queue, permissions, getIdeListen, setIdeListen, focus, close: closeFn, peers, peerSessionCache, quotas, machineName,
   });
   const serveStatic = createStatic({ webDir, webAssets, workspaceDistDir, send, brands, dataDir });
   const webauthn = createWebAuthn({ dataDir, config });
@@ -259,6 +261,7 @@ function createApp({
     try { if (ollama && ollama.stop) ollama.stop(); } catch {}
     try { if (capabilities && capabilities.stop) capabilities.stop(); } catch {}
     try { if (peers && peers.stop) peers.stop(); } catch {}
+    try { if (peerSessionCache && peerSessionCache.stop) peerSessionCache.stop(); } catch {}
     try { ptyManager.closeAll(); } catch {}
     try { projectRunner.stopAll(); } catch {}
   }

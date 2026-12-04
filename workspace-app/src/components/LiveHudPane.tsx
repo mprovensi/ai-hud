@@ -23,12 +23,13 @@ import {
   Star,
   Terminal,
   Volume2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { api } from '../api';
 import { ToolIcon } from '../ui';
 import { SharedTimelinePanel } from './SharedTimelinePanel';
-import type { CardStatus, MachineCaps, SessionCard, SessionDetail, SessionHistoryMsg, Snapshot } from '../types';
+import type { CardStatus, MachineCaps, SessionCard, SessionDetail, SessionHistoryMsg, Snapshot, WorkspaceEntity } from '../types';
 
 const XtermPty = lazy(() => import('./XtermPty').then((m) => ({ default: m.XtermPty })));
 
@@ -152,6 +153,7 @@ export interface PendingLaunchMeta {
 
 interface Props {
   snapshot: Snapshot | null;
+  entities?: WorkspaceEntity[];
   projectId?: string;
   projectTitle?: string;
   binding?: { machine: string; cwd: string } | null;
@@ -193,8 +195,80 @@ function projectMatch(s: SessionCard | SessionDetail, binding?: { machine: strin
   return false;
 }
 
+function isWinPath(p?: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(String(p || '').trim()) || /^\\\\/.test(String(p || '').trim());
+}
+
+function resolveCwdForTargetMachine(
+  targetMachine: string,
+  source: { cwd?: string; project?: string; machine?: string } | null,
+  entities: WorkspaceEntity[],
+  capsList: MachineCaps[] | null,
+): string {
+  if (!targetMachine) return '';
+  const tgtLower = targetMachine.trim().toLowerCase();
+  const srcCwd = normCwdForMatch(source?.cwd);
+  const srcProj = String(source?.project || '').trim().toLowerCase();
+  const srcMach = String(source?.machine || '').trim().toLowerCase();
+
+  // 1. Procura nos projetos cadastrados do AI Workspace um binding para a máquina de destino
+  let best: { cwd: string; score: number } | null = null;
+  for (const ent of entities) {
+    const bindings = ent.projectBindings || [];
+    const tgtBind = bindings.find((b) => String(b.machine || '').trim().toLowerCase() === tgtLower && b.cwd);
+    if (!tgtBind) continue;
+    let score = 0;
+    if (srcCwd) {
+      for (const b of bindings) {
+        const bc = normCwdForMatch(b.cwd);
+        if (!bc) continue;
+        if (srcCwd === bc || srcCwd.startsWith(`${bc}/`)) {
+          const sameSrc = srcMach && String(b.machine || '').trim().toLowerCase() === srcMach;
+          score = Math.max(score, (sameSrc ? 1000 : 500) + (srcCwd === bc ? 200 : 0) + bc.length);
+        }
+      }
+    }
+    if (!score && srcProj && srcProj !== '—') {
+      const title = String(ent.title || '').trim().toLowerCase();
+      const id = String(ent.id || '').trim().toLowerCase();
+      if (title === srcProj || id === srcProj) score = 200;
+      else {
+        for (const b of bindings) {
+          const seg = normCwdForMatch(b.cwd).split('/').pop() || '';
+          if (seg === srcProj) score = Math.max(score, 150);
+        }
+      }
+    }
+    if (score > 0 && (!best || score > best.score)) {
+      best = { cwd: tgtBind.cwd, score };
+    }
+  }
+  if (best) return best.cwd;
+
+  // 2. Procura nas pastas conhecidas (pinned/cwds) da máquina de destino pelo mesmo nome da pasta/projeto
+  const targetCaps = (capsList || []).find((m) => m.name.toLowerCase() === tgtLower);
+  if (targetCaps) {
+    const knownCwds = [...(targetCaps.pinned || []), ...(targetCaps.cwds || [])];
+    const srcFolder = (srcCwd ? srcCwd.split('/').pop() : '') || (srcProj !== '—' ? srcProj : '');
+    if (srcFolder) {
+      const folderHit = knownCwds.find((c) => normCwdForMatch(c).split('/').pop() === srcFolder);
+      if (folderHit) return folderHit;
+    }
+    // 3. Se mesma plataforma (Windows <-> Windows ou Linux <-> Linux), reaproveita o cwd original como sugestão
+    if (source?.cwd) {
+      const srcIsWin = isWinPath(source.cwd);
+      const tgtIsWin = targetCaps.platform === 'win32';
+      if ((srcIsWin && tgtIsWin) || (!srcIsWin && targetCaps.platform && !tgtIsWin)) {
+        return source.cwd;
+      }
+    }
+  }
+  return '';
+}
+
 export function LiveHudPane({
   snapshot,
+  entities = [],
   projectId,
   projectTitle,
   binding,
@@ -228,11 +302,13 @@ export function LiveHudPane({
   const [dragOver, setDragOver] = useState(false);
   const [outgoing, setOutgoing] = useState<OutgoingMsg[]>([]);
 
-  // Handoff inline e troca transparente de IA no composer
+  // Handoff inline e troca transparente de IA / máquina no composer
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [handoffTool, setHandoffTool] = useState('Claude Code');
   const [handoffModel, setHandoffModel] = useState('');
+  const [handoffMachine, setHandoffMachine] = useState('');
+  const [handoffCwd, setHandoffCwd] = useState('');
   const [handoffNote, setHandoffNote] = useState('');
   const [aiPickerOpen, setAiPickerOpen] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<{ tool: string; model: string } | null>(null);
@@ -332,6 +408,61 @@ export function LiveHudPane({
     const mName = activeDetail?.machine || binding?.machine || '';
     return (mName && caps.find((m) => m.name === mName)) || caps.find((m) => m.online) || caps[0] || null;
   }, [caps, activeDetail?.machine, binding?.machine]);
+
+  const onlineMachines = useMemo(() => {
+    if (caps && caps.length) {
+      return caps.filter((m) => m.online).map((m) => m.name);
+    }
+    if (snapshot?.machines && snapshot.machines.length) {
+      return snapshot.machines.filter((m) => m.ok).map((m) => m.name);
+    }
+    return [];
+  }, [caps, snapshot?.machines]);
+
+  const handoffMachineCaps = useMemo(() => {
+    if (!caps || !caps.length) return null;
+    const mName = handoffMachine || activeDetail?.machine || binding?.machine || '';
+    return (mName && caps.find((m) => m.name === mName)) || caps.find((m) => m.online) || caps[0] || null;
+  }, [caps, handoffMachine, activeDetail?.machine, binding?.machine]);
+
+  // Carrega capabilities automaticamente quando a sessão aberta é de um PC offline
+  useEffect(() => {
+    if (activeDetail?.peerOffline) ensureCapsLoaded();
+  }, [activeDetail?.peerOffline, activeDetail?.id]);
+
+  function openHandoffDrawer(forceOtherMachine = false) {
+    ensureCapsLoaded();
+    if (!activeDetail) return;
+    const cur = activeDetail.tool === 'Antigravity' ? 'Gemini' : activeDetail.tool;
+    const preferOffline = Boolean(activeDetail.peerOffline || forceOtherMachine);
+    const nextTool = preferOffline
+      ? (['Claude Code', 'Codex', 'Gemini', 'Ollama'].includes(cur) ? cur : 'Claude Code')
+      : (quotaAlert?.suggestedTool || (cur === 'Gemini' ? 'Codex' : cur === 'Codex' ? 'Claude Code' : 'Codex'));
+    setHandoffTool(nextTool);
+    setHandoffModel('');
+    if (preferOffline) {
+      const otherOnline = onlineMachines.filter((m) => m !== activeDetail.machine);
+      // Prefere máquina online que já tenha binding para este projeto
+      const bestMachine =
+        otherOnline.find((m) => Boolean(resolveCwdForTargetMachine(m, activeDetail, entities, caps))) ||
+        otherOnline[0] ||
+        '';
+      setHandoffMachine(bestMachine);
+      setHandoffCwd(bestMachine ? resolveCwdForTargetMachine(bestMachine, activeDetail, entities, caps) : '');
+    } else {
+      setHandoffMachine('');
+      setHandoffCwd('');
+    }
+    setTimelineOpen(false);
+    setHandoffOpen(true);
+  }
+
+  // Se o drawer de handoff está aberto em modo offline e `caps` acabou de carregar, preenche pasta sugerida se ainda estiver vazia
+  useEffect(() => {
+    if (!handoffOpen || !handoffMachine || handoffCwd || !activeDetail) return;
+    const suggested = resolveCwdForTargetMachine(handoffMachine, activeDetail, entities, caps);
+    if (suggested) setHandoffCwd(suggested);
+  }, [handoffOpen, handoffMachine, handoffCwd, activeDetail, entities, caps]);
 
   function toolQuotaPct(toolName: string): number | null {
     const key = toolName === 'Claude Code' ? 'claude' : toolName === 'Codex' ? 'codex' : (toolName === 'Gemini' || toolName === 'Antigravity') ? 'gemini' : '';
@@ -705,14 +836,23 @@ export function LiveHudPane({
   async function executeTransparentSwitch({
     targetTool,
     targetModel = '',
+    targetMachine = '',
+    targetCwd = '',
     note = '',
   }: {
     targetTool: string;
     targetModel?: string;
+    targetMachine?: string;
+    targetCwd?: string;
     note?: string;
   }): Promise<boolean> {
     if (!activeDetail || sending) return false;
     const targetId = activeDetail.id;
+    const isCrossMachine = Boolean(targetMachine && targetMachine !== activeDetail.machine);
+    if (activeDetail.peerOffline && !isCrossMachine) {
+      onNotify('Escolha uma máquina online para assumir esta sessão.', true);
+      return false;
+    }
     setSending(true);
     stickBottomRef.current = true;
     try {
@@ -720,11 +860,15 @@ export function LiveHudPane({
         id: targetId,
         targetTool,
         targetModel: targetModel || undefined,
+        targetMachine: isCrossMachine ? targetMachine : undefined,
+        targetCwd: isCrossMachine && targetTool !== 'Ollama' && targetCwd.trim() ? targetCwd.trim() : undefined,
         note: note || undefined,
         cardTitle: pendingCardExec?.title || undefined,
       });
       setHandoffOpen(false);
       setHandoffNote('');
+      setHandoffMachine('');
+      setHandoffCwd('');
       setPendingSwitch(null);
       setAiPickerOpen(false);
       const nextId = r.id || '';
@@ -733,13 +877,30 @@ export function LiveHudPane({
       } else if (nextId && onSessionSwitched) {
         onSessionSwitched(targetId, nextId);
       }
-      onNotify(`${r.tool} assumiu a conversa!`);
+      onNotify(
+        isCrossMachine && r.machine
+          ? `${r.tool} assumiu a sessão em ${r.machine}!`
+          : `${r.tool} assumiu a conversa!`,
+      );
       onPollNow();
       // Se o usuário já mudou para outra sessão durante o await do handoff, não sobrescreve a sessão atual
       if (selectedIdRef.current !== targetId) return true;
       if (nextId) {
         // Transição suave na mesma janela: preserva o histórico atual enquanto o novo driver carrega
-        setDetail((prev) => (prev && prev.id === targetId ? { ...prev, id: nextId, tool: r.tool, state: 'working' } : prev));
+        setDetail((prev) =>
+          prev && prev.id === targetId
+            ? {
+                ...prev,
+                id: nextId,
+                tool: r.tool,
+                machine: r.machine || prev.machine,
+                cwd: isCrossMachine && targetCwd.trim() ? targetCwd.trim() : prev.cwd,
+                state: 'working',
+                peerOffline: false,
+                offlineReason: undefined,
+              }
+            : prev,
+        );
         selectedIdRef.current = nextId;
         selectionGenRef.current += 1;
         setSelectedId(nextId);
@@ -752,6 +913,11 @@ export function LiveHudPane({
             }
           }, delay);
         });
+      } else if (isCrossMachine) {
+        // Takeover em outra máquina sem UUID imediato (CLI lenta): volta à lista e faz poll para aparecer a nova sessão
+        setSelectedId('');
+        setDetail(null);
+        [1500, 3500, 6500].forEach((delay) => window.setTimeout(() => onPollNow(), delay));
       } else {
         // CLI lenta (>15s) ainda não emitiu UUID: mantém conversa aberta e acompanha redirecionamento transparente
         setDetail((prev) => (prev && prev.id === targetId ? { ...prev, tool: r.tool, state: 'working' } : prev));
@@ -825,6 +991,8 @@ export function LiveHudPane({
     await executeTransparentSwitch({
       targetTool: handoffTool,
       targetModel: handoffModel,
+      targetMachine: handoffMachine,
+      targetCwd: handoffCwd,
       note: handoffNote,
     });
   }
@@ -1006,7 +1174,17 @@ export function LiveHudPane({
                 </button>
               );
             })()}
-            {activeDetail.machine && <span className="badge">{activeDetail.machine}</span>}
+            {activeDetail.machine && (
+              <span
+                className="badge"
+                style={activeDetail.peerOffline ? { borderColor: 'rgba(240, 184, 110, .45)', color: '#f0b86e' } : undefined}
+                title={activeDetail.peerOffline ? (activeDetail.offlineReason || `${activeDetail.machine} offline`) : undefined}
+              >
+                {activeDetail.peerOffline && <WifiOff size={10} />}
+                {activeDetail.machine}
+                {activeDetail.peerOffline ? ' · offline' : ''}
+              </span>
+            )}
             {!!activeDetail.contextWindow && activeDetail.contextWindow > 0 && (
               <span className="badge">ctx {Math.round(((activeDetail.context || 0) / activeDetail.contextWindow) * 100)}%</span>
             )}
@@ -1060,20 +1238,21 @@ export function LiveHudPane({
               <Link2 size={12} />
             </button>
             <button
-              className="btn btn-sm"
+              className={`btn btn-sm ${activeDetail.peerOffline ? 'btn-primary' : ''}`}
               onClick={() => {
                 if (!handoffOpen) {
-                  ensureCapsLoaded();
-                  const cur = activeDetail.tool === 'Antigravity' ? 'Gemini' : activeDetail.tool;
-                  const next = quotaAlert?.suggestedTool || (cur === 'Gemini' ? 'Codex' : cur === 'Codex' ? 'Claude Code' : 'Codex');
-                  setHandoffTool(next);
-                  setHandoffModel('');
+                  openHandoffDrawer(Boolean(activeDetail.peerOffline));
+                } else {
+                  setHandoffOpen(false);
                 }
-                setHandoffOpen(!handoffOpen);
               }}
-              title="Trocar IA mantendo a mesma conversa contínua (ex.: Gemini → Codex)"
+              title={
+                activeDetail.peerOffline
+                  ? 'Assumir esta sessão em outra máquina online preservando o contexto'
+                  : 'Trocar IA ou transferir sessão para outra máquina mantendo o contexto'
+              }
             >
-              <GitFork size={12} /> Trocar IA
+              <GitFork size={12} /> {activeDetail.peerOffline ? 'Assumir em outro PC' : 'Trocar IA'}
             </button>
             {activeDetail.lastReply && (
               <button
@@ -1094,6 +1273,40 @@ export function LiveHudPane({
             )}
           </div>
 
+          {/* Banner de máquina offline com ação rápida para assumir em outro PC */}
+          {activeDetail.peerOffline && (
+            <div
+              style={{
+                padding: '9px 12px',
+                borderBottom: '1px solid rgba(240, 184, 110, .3)',
+                background: 'rgba(240, 184, 110, .09)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+                fontSize: 12,
+              }}
+            >
+              <WifiOff size={15} color="#f0b86e" style={{ flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 160, lineHeight: 1.4 }}>
+                <b style={{ color: '#f0b86e' }}>{activeDetail.machine || 'Máquina'} está offline</b>
+                <span style={{ color: 'var(--ds-text-soft)' }}>
+                  {' '}— exibindo último estado salvo em cache.
+                  {activeDetail.cachedAt ? ` (${fmtMsgTime(activeDetail.cachedAt)})` : ''}
+                </span>
+              </div>
+              {!handoffOpen && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => openHandoffDrawer(true)}
+                >
+                  <GitFork size={12} /> Assumir em outra máquina
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Linha do tempo da sessão compartilhada */}
           {timelineOpen && activeDetail.sharedSession && (
             <SharedTimelinePanel
@@ -1102,17 +1315,63 @@ export function LiveHudPane({
             />
           )}
 
-          {/* Handoff inline drawer */}
+          {/* Handoff / Takeover inline drawer */}
           {handoffOpen && (() => {
-            const targetModels = sessionMachineCaps?.tools?.[handoffTool]?.models || [];
+            const isCrossMachine = Boolean(handoffMachine && handoffMachine !== activeDetail.machine);
+            const targetModels = handoffMachineCaps?.tools?.[handoffTool]?.models || [];
+            const availableMachines = activeDetail.peerOffline
+              ? onlineMachines.filter((m) => m !== activeDetail.machine)
+              : onlineMachines;
+            const suggestedCwds = Array.from(
+              new Set([
+                ...(handoffMachineCaps?.pinned || []),
+                ...(handoffMachineCaps?.cwds || []),
+              ]),
+            ).slice(0, 20);
+            const needsTargetMachine = Boolean(activeDetail.peerOffline) && !isCrossMachine;
             return (
               <div style={{ padding: 10, borderBottom: '1px solid var(--border)', background: '#161a22' }}>
                 <div style={{ fontSize: 11.5, color: 'var(--ds-muted)', marginBottom: 8, lineHeight: 1.45 }}>
-                  Mantém esta mesma conversa na tela, salva o resumo de contexto e troca a IA que responde a partir do ponto de parada.
+                  {activeDetail.peerOffline
+                    ? `Gera um # Handoff com o último histórico salvo de ${activeDetail.machine || 'origem'} + memória compartilhada e continua a sessão na máquina online escolhida.`
+                    : isCrossMachine
+                      ? `Transfere esta sessão para ${handoffMachine} levando o resumo # Handoff, histórico recente e memória compartilhada.`
+                      : 'Mantém esta mesma conversa na tela, salva o resumo de contexto e troca a IA que responde a partir do ponto de parada.'}
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                  <div className="field" style={{ flex: 1, minWidth: 140, marginBottom: 0 }}>
-                    <label>Nova IA</label>
+                  {(activeDetail.peerOffline || availableMachines.length > 1) && (
+                    <div className="field" style={{ flex: 1, minWidth: 140, marginBottom: 0 }}>
+                      <label>Máquina de destino</label>
+                      <select
+                        className="sel"
+                        value={handoffMachine}
+                        onChange={(e) => {
+                          const nextM = e.target.value;
+                          setHandoffMachine(nextM);
+                          setHandoffModel('');
+                          setHandoffCwd(
+                            nextM && nextM !== activeDetail.machine
+                              ? resolveCwdForTargetMachine(nextM, activeDetail, entities, caps)
+                              : '',
+                          );
+                        }}
+                      >
+                        {!activeDetail.peerOffline && (
+                          <option value="">{activeDetail.machine ? `${activeDetail.machine} (mesma máquina)` : 'Mesma máquina'}</option>
+                        )}
+                        {activeDetail.peerOffline && availableMachines.length === 0 && (
+                          <option value="">Nenhuma máquina online</option>
+                        )}
+                        {availableMachines
+                          .filter((m) => activeDetail.peerOffline || m !== activeDetail.machine)
+                          .map((m) => (
+                            <option key={m} value={m}>{m}</option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="field" style={{ flex: 1, minWidth: 130, marginBottom: 0 }}>
+                    <label>{activeDetail.peerOffline ? 'IA para assumir' : 'Nova IA'}</label>
                     <select className="sel" value={handoffTool} onChange={(e) => { setHandoffTool(e.target.value); setHandoffModel(''); }}>
                       {['Claude Code', 'Codex', 'Gemini', 'Ollama'].map((t) => {
                         const pct = toolQuotaPct(t);
@@ -1121,7 +1380,7 @@ export function LiveHudPane({
                     </select>
                   </div>
                   {targetModels.length > 0 && (
-                    <div className="field" style={{ flex: 1, minWidth: 150, marginBottom: 0 }}>
+                    <div className="field" style={{ flex: 1, minWidth: 140, marginBottom: 0 }}>
                       <label>Modelo (opcional)</label>
                       <select className="sel" value={handoffModel} onChange={(e) => setHandoffModel(e.target.value)}>
                         <option value="">Padrão da CLI</option>
@@ -1130,20 +1389,55 @@ export function LiveHudPane({
                     </div>
                   )}
                 </div>
+                {isCrossMachine && handoffTool !== 'Ollama' && (
+                  <div className="field" style={{ marginBottom: 8 }}>
+                    <label>Pasta do projeto em {handoffMachine}</label>
+                    <input
+                      className="in mono"
+                      list="takeover-cwds-list"
+                      value={handoffCwd}
+                      onChange={(e) => setHandoffCwd(e.target.value)}
+                      placeholder="Ex.: D:\Projetos\meu-app ou /home/ubuntu/meu-app"
+                      style={{ fontSize: 11.5 }}
+                    />
+                    {suggestedCwds.length > 0 && (
+                      <datalist id="takeover-cwds-list">
+                        {suggestedCwds.map((c) => <option key={c} value={c} />)}
+                      </datalist>
+                    )}
+                    {!handoffCwd.trim() && (
+                      <div style={{ fontSize: 11, color: '#f0b86e', marginTop: 3 }}>
+                        Informe o caminho do projeto em {handoffMachine} (ou selecione uma pasta sugerida).
+                      </div>
+                    )}
+                  </div>
+                )}
                 <textarea className="ta" rows={2} value={handoffNote} onChange={(e) => setHandoffNote(e.target.value)} placeholder="Instrução opcional (vazio = continuar exatamente de onde parou)…" />
                 <div className="card-actions">
-                  <button className="btn btn-sm btn-primary" disabled={sending} onClick={doHandoff}>Assumir agora com {handoffTool}</button>
                   <button
-                    className="btn btn-sm"
-                    disabled={sending}
-                    onClick={() => {
-                      setPendingSwitch({ tool: handoffTool, model: handoffModel });
-                      setHandoffOpen(false);
-                    }}
-                    title="Não gasta turno extra: a troca acontece quando você enviar a próxima mensagem"
+                    className="btn btn-sm btn-primary"
+                    disabled={sending || needsTargetMachine || (isCrossMachine && handoffTool !== 'Ollama' && !handoffCwd.trim())}
+                    onClick={doHandoff}
                   >
-                    Trocar na próxima msg
+                    {sending
+                      ? 'Assumindo…'
+                      : isCrossMachine
+                        ? `Assumir em ${handoffMachine} (${handoffTool})`
+                        : `Assumir agora com ${handoffTool}`}
                   </button>
+                  {!activeDetail.peerOffline && !isCrossMachine && (
+                    <button
+                      className="btn btn-sm"
+                      disabled={sending}
+                      onClick={() => {
+                        setPendingSwitch({ tool: handoffTool, model: handoffModel });
+                        setHandoffOpen(false);
+                      }}
+                      title="Não gasta turno extra: a troca acontece quando você enviar a próxima mensagem"
+                    >
+                      Trocar na próxima msg
+                    </button>
+                  )}
                   <button className="btn btn-sm" onClick={() => setHandoffOpen(false)}>Cancelar</button>
                 </div>
               </div>
@@ -1461,7 +1755,33 @@ export function LiveHudPane({
                 </div>
               </div>
 
-              {/* Fixed Bottom Reply Composer */}
+              {/* Fixed Bottom Reply Composer (ou ação de takeover quando PC está offline) */}
+              {activeDetail.peerOffline ? (
+                <div
+                  className="hud-chat-footer"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '10px 12px',
+                    fontSize: 12,
+                    color: 'var(--muted)',
+                  }}
+                >
+                  <span>
+                    <b style={{ color: '#f0b86e' }}>{activeDetail.machine || 'Este PC'}</b> está offline. Assuma a sessão em uma máquina online para continuar respondendo.
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    style={{ flexShrink: 0 }}
+                    onClick={() => openHandoffDrawer(true)}
+                  >
+                    <GitFork size={12} /> Assumir
+                  </button>
+                </div>
+              ) : (
               <div
                 className={`hud-chat-footer ${dragOver ? 'drag-over' : ''}`}
                 onDragOver={(e) => {
@@ -1799,7 +2119,27 @@ export function LiveHudPane({
                   </div>
                 </div>
               </div>
+              )}
             </>
+          ) : activeDetail.peerOffline ? (
+            <div className="empty" style={{ padding: 24 }}>
+              <div style={{ marginBottom: 8, color: '#f0b86e', fontWeight: 600 }}>
+                {activeDetail.machine || 'Máquina'} está offline
+              </div>
+              <div style={{ marginBottom: 14, fontSize: 12.5, color: 'var(--muted)' }}>
+                Não é possível abrir o terminal PTY de um PC desligado. Assuma a sessão em uma máquina online para continuar.
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  setViewMode('conversation');
+                  openHandoffDrawer(true);
+                }}
+              >
+                <GitFork size={12} /> Assumir em outra máquina
+              </button>
+            </div>
           ) : (
             /* MODE 2: TERMINAL INTERATIVO REAL (xterm.js + Win32 ConPTY / Unix PTY estilo Mr. Mak) */
             <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>

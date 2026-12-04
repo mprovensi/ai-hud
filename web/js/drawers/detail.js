@@ -31,7 +31,7 @@
   }
   var detailTab = 'convo', detailSessionId = '', detailFocusedId = '', qState = null;
   var dismissedCtx = {}, dismissedQuota = {}, techDetailsOpen = false;
-  var handoffUi = { open: false, tool: '', note: '', busy: false };
+  var handoffUi = { open: false, tool: '', machine: '', note: '', busy: false };
   var filePrev = { open: false, path: '', mode: 'diff', loading: false, error: '', data: null };
   var memUi = { open: false, loading: false, busy: false, error: '', data: null };
 
@@ -152,24 +152,50 @@
     return html + '</div>';
   }
 
+  function onlineOtherMachines(srcMachine) {
+    var list = (snap && snap.machines) || [], out = [], i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i] && list[i].ok && list[i].name && list[i].name !== srcMachine) out.push(list[i].name);
+    }
+    return out;
+  }
+
   function renderHandoffPanel(d) {
     if (!handoffUi.open) return '';
     var tools = ['Claude Code', 'Codex', 'Gemini', 'Ollama'], i;
     var chosen = handoffUi.tool || (d.tool === 'Antigravity' ? 'Gemini' : d.tool) || 'Claude Code';
+    var others = onlineOtherMachines(d.machine || '');
+    var chosenMach = handoffUi.machine || (d.peerOffline && others.length ? others[0] : '');
     var html = '<div class="panel handoff-box" id="handoffBox">' +
-      '<div class="row chead"><h2 class="grow">↪ Handoff · Resumir e continuar</h2>' +
+      '<div class="row chead"><h2 class="grow">' + (d.peerOffline ? '↪ Assumir sessão de PC offline' : '↪ Handoff · Resumir e continuar') + '</h2>' +
       '<button type="button" class="fprev-x" id="handoffCancel" aria-label="Fechar">✕</button></div>' +
-      '<div class="hsub">Salva um documento <code># Handoff</code> sanitizado e abre uma sessão nova na mesma pasta (inclusive trocando de IA).</div>' +
-      '<div class="nlabel">Continuar em</div><div class="npick">';
+      '<div class="hsub">' + (d.peerOffline
+        ? 'Usa o último contexto salvo de <b>' + esc(d.machine || 'origem') + '</b> + memória compartilhada para continuar em uma máquina online.'
+        : 'Salva um documento <code># Handoff</code> sanitizado e abre uma sessão nova (na mesma máquina ou em outro PC online).') + '</div>';
+    if (d.peerOffline || others.length) {
+      html += '<div class="nlabel">Máquina de destino</div><div class="npick">';
+      if (!d.peerOffline) {
+        html += '<button type="button" class="npill' + (!chosenMach ? ' on' : '') + '" data-hm="">' + esc(d.machine ? d.machine + ' (mesma)' : 'Mesma máquina') + '</button>';
+      }
+      for (i = 0; i < others.length; i++) {
+        html += '<button type="button" class="npill' + (chosenMach === others[i] ? ' on' : '') + '" data-hm="' + esc(others[i]) + '">🖥 ' + esc(others[i]) + '</button>';
+      }
+      if (d.peerOffline && !others.length) {
+        html += '<span class="muted" style="font-size:.85em">Nenhuma máquina online disponível.</span>';
+      }
+      html += '</div>';
+    }
+    html += '<div class="nlabel">Continuar em</div><div class="npick">';
     for (i = 0; i < tools.length; i++) {
       var t = tools[i], on = chosen === t, idx = toolIndex(t);
       html += '<button type="button" class="npill' + (on ? ' on' : '') + '" data-ht="' + esc(t) + '">' +
         toolIcon(idx) + esc(t === 'Claude Code' ? 'Claude' : t) + '</button>';
     }
+    var cantGo = handoffUi.busy || (d.peerOffline && !chosenMach);
     html += '</div><textarea id="handoffNote" class="ntext" rows="2" placeholder="Instrução opcional para a nova sessão (ex.: foque nos testes)…">' +
       esc(handoffUi.note || '') + '</textarea>' +
-      '<div class="row qactions"><button type="button" class="pbtn allow" id="handoffGo"' + (handoffUi.busy ? ' disabled' : '') + '>' +
-      (handoffUi.busy ? 'Criando handoff…' : 'Criar Handoff e abrir sessão') + '</button></div></div>';
+      '<div class="row qactions"><button type="button" class="pbtn allow" id="handoffGo"' + (cantGo ? ' disabled' : '') + '>' +
+      (handoffUi.busy ? 'Assumindo…' : (chosenMach ? 'Assumir em ' + esc(chosenMach) : 'Criar Handoff e abrir sessão')) + '</button></div></div>';
     return html;
   }
 
@@ -546,7 +572,7 @@
     if (d.id !== detailSessionId) {
       detailSessionId = d.id;
       detailTab = 'convo';
-      handoffUi = { open: false, tool: '', note: '', busy: false };
+      handoffUi = { open: false, tool: '', machine: '', note: '', busy: false };
       filePrev = { open: false, path: '', mode: 'diff', loading: false, error: '', data: null };
       memUi = { open: false, loading: false, busy: false, error: '', data: null };
     }
@@ -563,10 +589,10 @@
     var llmChip = activeLlm ? '<span class="llm-chip ell" title="LLM em uso: ' + esc(d.models.join(', ')) + '">' + esc(activeLlm) + '</span>' : '';
     html += '<div class="dstate row">' + st + llmChip + '<span class="muted grow ell dstate-meta">' + (pct ? 'ctx ' + pct + '% · ' : '') + dur(d.end - d.start) + '</span>' +
       '<div class="dstate-acts">' +
-      (d.tool === 'Gemini' && d.where === 'antigravity' ? '<button type="button" class="pcmini assume-btn" id="assumeHud" title="Assumir esta conversa no celular/iPad agora via Handoff para o agy CLI">📱 Assumir</button>' : '') +
-      (d.tool !== 'Ollama' ? '<button type="button" class="pcmini" id="openHandoffTop" title="Continuar esta sessão em outra IA (ex.: Gemini → Codex)">↪ Trocar IA</button>' : '') +
+      (d.tool === 'Gemini' && d.where === 'antigravity' && !d.peerOffline ? '<button type="button" class="pcmini assume-btn" id="assumeHud" title="Assumir esta conversa no celular/iPad agora via Handoff para o agy CLI">📱 Assumir</button>' : '') +
+      (d.peerOffline ? '<button type="button" class="pcmini assume-btn" id="openHandoffTop" title="Assumir esta sessão em outra máquina online">↪ Assumir</button>' : (d.tool !== 'Ollama' ? '<button type="button" class="pcmini" id="openHandoffTop" title="Continuar esta sessão em outra IA ou máquina (ex.: Gemini → Codex)">↪ Trocar IA</button>' : '')) +
       '<button type="button" class="pcmini pcico" id="copySessLink" aria-label="Copiar link" title="Copiar link direto desta sessão no AI Workspace">🔗</button>' +
-      (d.canFocus !== false && places[d.where] ? '<button type="button" class="pcmini" id="focusPc" title="Abrir no PC (' + places[d.where] + ' ou AI Workspace)">🖥 PC</button>' : '') + '</div></div>';
+      (!d.peerOffline && d.canFocus !== false && places[d.where] ? '<button type="button" class="pcmini" id="focusPc" title="Abrir no PC (' + places[d.where] + ' ou AI Workspace)">🖥 PC</button>' : '') + '</div></div>';
 
     // Pedido de permissão comum (Bash, Edit, etc.) fica sempre visível no topo; AskUserQuestion usa o cartão de opções
     var isPermQuestion = d.permission && d.question && d.question.mode === 'permission';
@@ -584,6 +610,10 @@
 
     // ---- Aba Conversa ----
     html += '<div class="dtab-pane' + (onConvo ? ' active' : '') + '" id="paneConvo">';
+    if (d.peerOffline && !handoffUi.open) {
+      html += '<div class="row ctxwarn"><span class="grow">⚠ <b>' + esc(d.machine || 'Máquina') + '</b> está offline — exibindo último estado salvo</span>' +
+        '<button type="button" class="pcmini" id="openHandoffOffline">↪ Assumir em outro PC</button></div>';
+    }
     if (d.quotaSuggestion && d.quotaSuggestion.suggestedTool && !handoffUi.open && !dismissedQuota[d.id]) {
       var qs = d.quotaSuggestion;
       html += '<div class="row ctxwarn qwarn"><span class="grow">⚠ Cota de <b>' + esc(qs.currentTool) + '</b>' +
@@ -606,8 +636,8 @@
     }
     html += renderConversation(d);
     html += questionCard(d);
-    // ollama run no terminal e sessões legadas sem UUID: sem resposta direta pelo HUD
-    var canReply = d.tool !== 'Antigravity' && d.where !== 'ollama-run' && (d.tool !== 'Gemini' || /(?:^|:)[0-9a-f-]{36}$/.test(String(d.id || '')));
+    // ollama run no terminal, sessões de PC offline e legadas sem UUID: sem resposta direta pelo HUD
+    var canReply = !d.peerOffline && d.tool !== 'Antigravity' && d.where !== 'ollama-run' && (d.tool !== 'Gemini' || /(?:^|:)[0-9a-f-]{36}$/.test(String(d.id || '')));
     if (canReply) html += replyBox(d);
     if (d.canStop) {
       html += '<button type="button" class="pcaction stopturn" id="stopTurn" title="Interromper o turno atual sem encerrar a sessão">⏹ Parar execução</button>';
@@ -858,7 +888,14 @@
     }
     function openHandoffPanel() {
       handoffUi.open = true;
-      handoffUi.tool = handoffUi.tool || defaultHandoffTarget(d.tool);
+      if (d.peerOffline) {
+        var normCur = d.tool === 'Antigravity' ? 'Gemini' : d.tool;
+        handoffUi.tool = handoffUi.tool || (normCur || 'Claude Code');
+        var onlineList = onlineOtherMachines(d.machine || '');
+        if (!handoffUi.machine && onlineList.length) handoffUi.machine = onlineList[0];
+      } else {
+        handoffUi.tool = handoffUi.tool || defaultHandoffTarget(d.tool);
+      }
       renderDetail(d);
     }
     if ($('dismissCtxWarn')) $('dismissCtxWarn').onclick = function () {
@@ -896,6 +933,7 @@
       }, { id: d.id, targetTool: target, note: '' });
     };
     if ($('openHandoffTop')) $('openHandoffTop').onclick = openHandoffPanel;
+    if ($('openHandoffOffline')) $('openHandoffOffline').onclick = openHandoffPanel;
     if ($('openHandoffBanner')) $('openHandoffBanner').onclick = openHandoffPanel;
     if ($('openHandoff')) $('openHandoff').onclick = openHandoffPanel;
     if ($('handoffCancel')) $('handoffCancel').onclick = function () {
@@ -907,20 +945,30 @@
     if ($('handoffBox')) {
       var hBtns = $('handoffBox').getElementsByTagName('button'), hb;
       for (hb = 0; hb < hBtns.length; hb++) {
-        if (!hBtns[hb].getAttribute('data-ht')) continue;
-        hBtns[hb].onclick = function () {
-          handoffUi.tool = this.getAttribute('data-ht');
-          renderDetail(d);
-        };
+        if (hBtns[hb].getAttribute('data-ht')) {
+          hBtns[hb].onclick = function () {
+            handoffUi.tool = this.getAttribute('data-ht');
+            renderDetail(d);
+          };
+        } else if (hBtns[hb].getAttribute('data-hm') !== null) {
+          hBtns[hb].onclick = function () {
+            handoffUi.machine = this.getAttribute('data-hm') || '';
+            renderDetail(d);
+          };
+        }
       }
     }
     if ($('handoffGo')) $('handoffGo').onclick = function () {
       var tool = handoffUi.tool || (d.tool === 'Antigravity' ? 'Gemini' : d.tool) || 'Claude Code';
+      var othersList = onlineOtherMachines(d.machine || '');
+      var targetMach = handoffUi.machine || (d.peerOffline && othersList.length ? othersList[0] : '');
       var note = $('handoffNote') ? $('handoffNote').value.replace(/^\s+|\s+$/g, '') : handoffUi.note;
       var beforeIds = snapshotKnownIds();
       handoffUi.busy = true;
       this.disabled = true;
-      this.textContent = 'Criando handoff…';
+      this.textContent = 'Assumindo…';
+      var payload = { id: d.id, targetTool: tool, note: note };
+      if (targetMach) payload.targetMachine = targetMach;
       request('POST', '/api/handoff', function (err, r) {
         handoffUi.busy = false;
         if (err) {
@@ -930,18 +978,19 @@
         }
         handoffUi.open = false;
         handoffUi.note = '';
+        handoffUi.machine = '';
         poll();
-        flash('Handoff criado — abrindo nova sessão.');
+        flash(targetMach ? ('Sessão assumida em ' + targetMach + '!') : 'Handoff criado — abrindo nova sessão.');
         openPendingSessionDrawer({
           id: r && r.id ? r.id : '',
           tool: tool,
-          machine: (r && r.machine) || d.machine || '',
+          machine: (r && r.machine) || targetMach || d.machine || '',
           cwd: d.cwd || '',
           project: d.project || '',
           prompt: note || 'Continuação de sessão por Handoff…',
           beforeIds: beforeIds,
         });
-      }, { id: d.id, targetTool: tool, note: note });
+      }, payload);
     };
     function loadFilePreview(fp, mode) {
       var sid = d.id;

@@ -26,6 +26,9 @@ function clipBlock(text, max) {
 function buildHandoffMarkdown(session, {
   note = '',
   targetTool = '',
+  sourceMachine = '',
+  peerOffline = false,
+  sharedSession = null,
   gitBranch = '',
   gitStatus = '',
   cardTitle = '',
@@ -44,6 +47,9 @@ function buildHandoffMarkdown(session, {
   lines.push('');
   lines.push(`- **Data:** ${new Date(now).toISOString()}`);
   lines.push(`- **Sessão de origem:** ${session.tool}${models ? ` (${models})` : ''} · \`${session.id}\``);
+  if (sourceMachine) {
+    lines.push(`- **Máquina de origem:** ${sourceMachine}${peerOffline ? ' (offline — assumida em outra máquina)' : ' (transferida para outra máquina)'}`);
+  }
   if (targetTool && targetTool !== session.tool) lines.push(`- **Continuação Cross-IA em:** ${targetTool}`);
   if (session.cwd) lines.push(`- **Pasta do projeto:** \`${session.cwd}\``);
   if (gitBranch) lines.push(`- **Branch Git:** \`${gitBranch}\``);
@@ -59,6 +65,22 @@ function buildHandoffMarkdown(session, {
   if (note && String(note).trim()) {
     lines.push('## Instrução do usuário para esta continuação');
     lines.push(clipBlock(note, 1000));
+    lines.push('');
+  }
+
+  const sh = sharedSession || session.sharedSession || null;
+  if (sh && typeof sh === 'object' && (sh.goal || sh.summary || (sh.decisions && sh.decisions.length) || (sh.pending && sh.pending.length))) {
+    lines.push('## Estado compartilhado da sessão anterior');
+    if (sh.goal) lines.push(`- **Objetivo:** ${clipBlock(sh.goal, 400)}`);
+    if (sh.summary) lines.push(`- **Resumo:** ${clipBlock(sh.summary, 800)}`);
+    if (Array.isArray(sh.decisions) && sh.decisions.length) {
+      lines.push('### Decisões registradas');
+      for (const d of sh.decisions.slice(-10)) lines.push(`- ${clipBlock(d, 300)}`);
+    }
+    if (Array.isArray(sh.pending) && sh.pending.length) {
+      lines.push('### Pendências registradas');
+      for (const p of sh.pending.slice(-10)) lines.push(`- ${clipBlock(p, 300)}`);
+    }
     lines.push('');
   }
 
@@ -112,10 +134,13 @@ function buildHandoffMarkdown(session, {
   return redactSecrets(raw).text;
 }
 
-function buildHandoffPrompt({ filePath, session, note = '', targetTool = '', cardTitle = '', docRef = '' }) {
+function buildHandoffPrompt({ filePath, session, note = '', targetTool = '', sourceMachine = '', peerOffline = false, cardTitle = '', docRef = '' }) {
   const isCross = targetTool && targetTool !== session.tool;
+  const originTag = sourceMachine
+    ? ` (assumida de ${sourceMachine}${peerOffline ? ' [offline]' : ''} · ${session.tool}${isCross ? ` → ${targetTool}` : ''})`
+    : (isCross ? ` (vindo de ${session.tool})` : '');
   const parts = [
-    `Continuação de sessão por Handoff${isCross ? ` (vindo de ${session.tool})` : ''}.`,
+    `Continuação de sessão por Handoff${originTag}.`,
   ];
   if (filePath) {
     parts.push(`Leia primeiro o arquivo de handoff completo em: ${filePath}`);

@@ -28,7 +28,8 @@ class Peers {
         const name = p.name || `PC ${i + 2}`;
         const saved = Array.isArray(known[name]) ? known[name] : [];
         const savedSnap = cached && cached[name] && cached[name].snap ? cached[name].snap : null;
-        return { name, url: p.url, token: p.token, ollama: p.ollama, i, snap: savedSnap, at: 0, error: null,
+        const savedLastActive = cached && cached[name] && Array.isArray(cached[name].lastActive) ? cached[name].lastActive : [];
+        return { name, url: p.url, token: p.token, ollama: p.ollama, i, snap: savedSnap, lastActive: savedLastActive, at: 0, error: null,
           cacheSavedAt: 0,
           ollamas: p.ollama === false ? [] : saved.length ? saved : p.ollama === true ? [{ machine: name, version: null, installed: null }] : [] };
       });
@@ -95,8 +96,11 @@ class Peers {
     for (const q of this.list) {
       if (!q.snap) continue;
       const s = q.snap;
+      const activeSnap = Array.isArray(s.active) ? s.active.slice(0, 20) : (Array.isArray(q.lastActive) ? q.lastActive.slice(0, 20) : []);
+      q.lastActive = activeSnap;
       all[q.name] = {
         at: q.at || now,
+        lastActive: activeSnap,
         snap: {
           now: s.now || q.at || now, tz: s.tz,
           today: s.today, sessionsToday: s.sessionsToday,
@@ -156,6 +160,30 @@ class Peers {
     return peer ? { peer, rid: m[2] } : null;
   }
 
+  isOffline(peer, now = Date.now()) {
+    return Boolean(peer && (!peer.at || now - peer.at >= STALE_MS) && (peer.error || !peer.at));
+  }
+
+  // Recupera o último cartão conhecido em cache (snapshot/lastActive) de uma sessão remota "m<n>:<rid>"
+  findCachedSession(id) {
+    const remote = this.byId(id);
+    if (!remote) return null;
+    const { peer, rid } = remote;
+    const pools = [
+      ...(Array.isArray(peer.snap && peer.snap.active) ? peer.snap.active : []),
+      ...(Array.isArray(peer.snap && peer.snap.recent) ? peer.snap.recent : []),
+      ...(Array.isArray(peer.lastActive) ? peer.lastActive : []),
+    ];
+    const match = pools.find((s) => s && (s.id === rid || String(s.id || '').endsWith('-' + rid)));
+    if (!match) return null;
+    return {
+      ...match,
+      id: `m${peer.i}:${match.id}`,
+      machine: peer.name,
+      cachedAt: (peer.snap && peer.snap.now) || peer.at || 0,
+    };
+  }
+
   // Junta o snapshot local com os dos secundários
   merge(local, localName) {
     return mergeSnapshots({ local, localName, list: this.list, live: this.live(Date.now()), ollamasFor: (p, connected) => this.ollamasForPeer(p, connected) });
@@ -164,8 +192,7 @@ class Peers {
   // Repasse de ações; resolve { status, json, text }.
   // Se o peer já está offline (sem resposta recente), usa timeout curto (3 s) para não travar a UI por 30 s.
   forward(peer, method, route, body, timeoutMs = 30e3) {
-    const isOffline = Boolean(peer && peer.error && (!peer.at || Date.now() - peer.at >= STALE_MS));
-    const effectiveTimeout = isOffline ? Math.min(timeoutMs, 3000) : timeoutMs;
+    const effectiveTimeout = this.isOffline(peer) ? Math.min(timeoutMs, 3000) : timeoutMs;
     return call(peer, method, route, body, effectiveTimeout);
   }
   broadcast(method, route, body) { return Promise.all(this.list.map((p) => call(p, method, route, body).catch(() => null))); }

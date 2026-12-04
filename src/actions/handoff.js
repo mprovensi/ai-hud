@@ -148,9 +148,14 @@ function createHandoff({
         maxChars: 2000,
       });
     } catch {}
+    const sourceMachine = String(session.sourceMachine || '').trim();
+    const peerOffline = Boolean(session.peerOffline);
     const markdown = buildHandoffMarkdown(session, {
       note,
       targetTool: tool,
+      sourceMachine,
+      peerOffline,
+      sharedSession: session.sharedSession || null,
       gitBranch: git.branch,
       gitStatus: git.status,
       cardTitle,
@@ -168,7 +173,7 @@ function createHandoff({
     }
 
     const shared = recordSharedHandoff(store, session, { tool, targetModel, note });
-    let prompt = buildHandoffPrompt({ filePath, session, note, targetTool: tool, cardTitle, docRef });
+    let prompt = buildHandoffPrompt({ filePath, session, note, targetTool: tool, sourceMachine, peerOffline, cardTitle, docRef });
     if (shared) {
       // O launcher corta o prompt em 4000 caracteres: reserva espaço para a referência não ser truncada.
       const ref = `\n\nSessão compartilhada AI HUD: ${shared.id} (rev ${shared.rev}). Para atualizar o estado, use o MCP ai-hud-memory: session_read/session_update com cwd="${shared.cwd}" e id="${shared.id}".`;

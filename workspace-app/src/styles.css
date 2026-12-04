@@ -19,6 +19,7 @@ a { color: var(--accent); text-decoration: none; }
   background: var(--panel); border-bottom: 1px solid var(--border);
 }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; letter-spacing: .01em; }
+.brand-ver { font-size: 10.5px; font-weight: 400; color: var(--muted); opacity: .72; letter-spacing: 0; margin-left: -3px; margin-top: 2px; }
 .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px rgba(95, 184, 164, .5); }
 .pill-link {
   display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px;

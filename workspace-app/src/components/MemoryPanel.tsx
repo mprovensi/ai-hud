@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Link2, Moon, Pin, RotateCcw, Save } from 'lucide-react';
+import { Link2, Moon, Pin, RotateCcw, Save, Zap } from 'lucide-react';
 import { api } from '../api';
 import type { ConflictError, MemoryData } from '../types';
 
@@ -26,6 +26,7 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
   const [dreaming, setDreaming] = useState(false);
+  const [refreshingState, setRefreshingState] = useState(false);
   const [saving, setSaving] = useState(false);
 
   async function load() {
@@ -88,6 +89,22 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
     }
   }
 
+  async function handleRefreshState() {
+    if (refreshingState) return;
+    setRefreshingState(true);
+    try {
+      await api.refreshMemoryState({ project, cwd, mode: mem?.mode });
+      onNotify('Estado atual (current-state.md) atualizado sem gastar tokens (0-LLM).');
+      setTab('current-state.md');
+      setEditing(false);
+      await load();
+    } catch (e) {
+      onNotify((e as Error).message, true);
+    } finally {
+      setRefreshingState(false);
+    }
+  }
+
   async function handleUndo() {
     if (!window.confirm('Restaurar a memória para o estado imediatamente anterior ao último Dreaming?')) return;
     try {
@@ -128,6 +145,14 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
           </span>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-sm"
+            disabled={refreshingState || dreaming}
+            onClick={handleRefreshState}
+            title="Atualizar current-state.md com Git, Quadro e sessões recentes sem gastar tokens (0-LLM)"
+          >
+            <Zap size={13} /> {refreshingState ? 'Atualizando…' : 'Estado (0 tok)'}
+          </button>
           <button className="btn btn-primary btn-sm" disabled={dreaming} onClick={() => handleDream(false)}>
             <Moon size={14} /> {dreaming ? 'Consolidando…' : 'Consolidar (Dream)'}
           </button>

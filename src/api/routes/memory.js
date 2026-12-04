@@ -68,6 +68,20 @@ module.exports = ({ dataDir, config, collector, memory, json, text }) => {
       return typeof r.body === 'string' ? text(res, r.status, r.body) : json(res, r.body, r.status);
     } },
 
+    { method: 'POST', path: '/api/memory/refresh-state', json: true, maxBytes: 16 * 1024, handler: async ({ res, body }) => {
+      const auth = authorizeMemoryRequest(body.cwd, body.mode);
+      if (!auth.ok) return text(res, auth.status, auth.reason);
+      if (typeof memory.refreshStateZeroLlm !== 'function') {
+        return text(res, 501, 'Atualização 0-LLM indisponível.');
+      }
+      const r = await memory.refreshStateZeroLlm({
+        project: body.project,
+        cwd: body.cwd,
+        mode: body.mode,
+      });
+      return typeof r.body === 'string' ? text(res, r.status, r.body) : json(res, r.body, r.status);
+    } },
+
     { method: 'POST', path: '/api/memory/undo', json: true, handler: ({ res, body }) => {
       const auth = authorizeMemoryRequest(body.cwd, body.mode);
       if (!auth.ok) return text(res, auth.status, auth.reason);

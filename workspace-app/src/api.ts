@@ -298,6 +298,12 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body) },
     ),
 
+  refreshMemoryState: (body: { project: string; cwd?: string; mode?: string }) =>
+    apiFetch<{ ok: boolean; tokensUsed: number; llmCalls: number; file: string; hash: string; content: string }>('/api/memory/refresh-state', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   undoDream: (body: { project: string; cwd?: string }) =>
     apiFetch<{ ok: boolean; backup: string; restored: number }>('/api/memory/undo', {
       method: 'POST',

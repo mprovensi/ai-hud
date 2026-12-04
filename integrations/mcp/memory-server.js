@@ -49,9 +49,24 @@ function walkMarkdownFiles(dir, out = [], depth = 0) {
   return out;
 }
 
-function searchMemory(wsRoot, { query = '', project = '', limit = 10 } = {}) {
+function normalizeFileTokens(filePath) {
+  const clean = String(filePath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase();
+  if (!clean) return [];
+  const parts = clean.split('/').filter(Boolean);
+  const base = parts[parts.length - 1] || '';
+  const tail2 = parts.length >= 2 ? parts.slice(-2).join('/') : '';
+  const out = [clean];
+  if (tail2 && tail2 !== clean) out.push(tail2);
+  if (base && base !== clean && base !== tail2 && base.length >= 3) out.push(base);
+  return out;
+}
+
+function searchMemory(wsRoot, { query = '', project = '', filePath = '', limit = 10 } = {}) {
   const terms = String(query || '').toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
-  if (!terms.length) return { error: 'Informe ao menos um termo de busca (mínimo 2 caracteres).' };
+  const fileTokens = normalizeFileTokens(filePath);
+  if (!terms.length && !fileTokens.length) {
+    return { error: 'Informe ao menos um termo em query (mínimo 2 caracteres) ou um filePath.' };
+  }
   const maxResults = Math.max(1, Math.min(30, Number(limit) || 10));
 
   const roots = [];
@@ -78,25 +93,40 @@ function searchMemory(wsRoot, { query = '', project = '', limit = 10 } = {}) {
         text = fs.readFileSync(file, 'utf8');
       } catch { continue; }
       const lines = text.split(/\r?\n/);
-      const lower = text.toLowerCase();
-      let score = 0;
-      for (const term of terms) {
-        if (lower.includes(term)) score += 2;
-        if (path.basename(file).toLowerCase().includes(term)) score += 3;
+      const lower = text.toLowerCase().replace(/\\/g, '/');
+      const relFile = path.relative(wsRoot, file).replace(/\\/g, '/');
+      const baseName = path.basename(file).toLowerCase();
+
+      let fileScore = 0;
+      if (fileTokens.length) {
+        if (lower.includes(fileTokens[0])) fileScore += 8;
+        else if (fileTokens[1] && lower.includes(fileTokens[1])) fileScore += 5;
+        else if (fileTokens[2] && lower.includes(fileTokens[2])) fileScore += 3;
+        if (!fileScore) continue; // quando filePath foi passado, só retorna arquivos que mencionam o alvo
+        if (/^(decisions|pitfalls|pinned)\.md$/.test(baseName)) fileScore += 2;
       }
+
+      let termScore = 0;
+      for (const term of terms) {
+        if (lower.includes(term)) termScore += 2;
+        if (baseName.includes(term)) termScore += 3;
+      }
+      if (terms.length && !termScore) continue;
+      const score = fileScore + termScore;
       if (!score) continue;
 
+      const matchTokens = [...fileTokens, ...terms];
       const snippets = [];
       for (let i = 0; i < lines.length && snippets.length < 3; i++) {
-        const ll = lines[i].toLowerCase();
-        if (terms.some((t) => ll.includes(t))) {
+        const ll = lines[i].toLowerCase().replace(/\\/g, '/');
+        if (matchTokens.some((t) => ll.includes(t))) {
           const start = Math.max(0, i - 1);
           const end = Math.min(lines.length, i + 2);
           snippets.push(`L${i + 1}: ${lines.slice(start, end).join(' ').replace(/\s+/g, ' ').slice(0, 260)}`);
         }
       }
       hits.push({
-        file: path.relative(wsRoot, file).replace(/\\/g, '/'),
+        file: relFile,
         score: score + snippets.length,
         snippets,
       });
@@ -104,13 +134,38 @@ function searchMemory(wsRoot, { query = '', project = '', limit = 10 } = {}) {
   }
 
   hits.sort((a, b) => b.score - a.score);
-  return { workspaceRoot: wsRoot, query, total: hits.length, results: hits.slice(0, maxResults) };
+  return {
+    workspaceRoot: wsRoot,
+    ...(query ? { query } : {}),
+    ...(filePath ? { filePath } : {}),
+    total: hits.length,
+    results: hits.slice(0, maxResults),
+  };
 }
 
 function readMemoryFile(wsRoot, { project = '', file = 'MEMORY.md' } = {}) {
-  const slug = String(project || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '');
-  if (!slug) return { error: 'Informe o slug do projeto.' };
-  const rel = String(file || 'MEMORY.md').replace(/\\/g, '/').replace(/^\/+/, '');
+  const rawProj = String(project || '').trim().toLowerCase();
+  const rawFile = String(file || 'MEMORY.md').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (rawProj === '_profile' || rawProj === 'profile' || rawFile.toLowerCase() === 'profile.md' || rawFile.toLowerCase() === 'context/profile.md') {
+    const profTarget = path.resolve(wsRoot, 'context', 'profile.md');
+    if (!isWithin(wsRoot, profTarget) || !fs.existsSync(profTarget) || !fs.statSync(profTarget).isFile()) {
+      return { project: '_profile', file: 'context/profile.md', exists: false, content: '', note: 'Perfil pessoal ainda não configurado em context/profile.md.' };
+    }
+    const raw = fs.readFileSync(profTarget, 'utf8').replace(/\r\n/g, '\n');
+    const lines = raw.trimEnd().split('\n');
+    const capped = lines.length > 50 ? `${lines.slice(0, 49).join('\n')}\n*(perfil resumido ao limite de 50 linhas)*\n` : raw;
+    return {
+      project: '_profile',
+      file: 'context/profile.md',
+      exists: true,
+      precedence: 'fallback abaixo das instruções da conversa, regras do repositório e memória do projeto',
+      content: capped.slice(0, 12000),
+      truncated: lines.length > 50,
+    };
+  }
+  const slug = rawProj.replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '');
+  if (!slug) return { error: 'Informe o slug do projeto (ou "_profile" para ler o perfil pessoal global).' };
+  const rel = rawFile || 'MEMORY.md';
   const projDir = path.join(wsRoot, 'memory', slug);
   const target = path.resolve(projDir, rel);
   if (!isWithin(projDir, target)) return { error: 'Caminho fora da pasta de memória do projeto.' };
@@ -342,24 +397,24 @@ function addBoardItem({ cwd = '', title = '', body = '', status = 'idea', phase 
 const TOOLS = [
   {
     name: 'memory_search',
-    description: 'Busca na memória compartilhada cross-IA (MEMORY.md, pinned.md, decisions.md, pitfalls.md, episodic/) e nos documentos do AI Workspace.',
+    description: 'Busca na memória compartilhada cross-IA (MEMORY.md, pinned.md, decisions.md, pitfalls.md, episodic/) e nos documentos do AI Workspace. Aceita busca textual (`query`) e/ou filtro por arquivo tocado (`filePath`).',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Termos de busca (palavras-chave)' },
+        query: { type: 'string', description: 'Termos de busca (palavras-chave, opcional se filePath for informado)' },
         project: { type: 'string', description: 'Slug opcional do projeto para restringir a busca' },
+        filePath: { type: 'string', description: 'Caminho relativo ou nome de arquivo para encontrar decisões/armadilhas relacionadas (ex.: src/api/routes/focus.js)' },
         limit: { type: 'integer', description: 'Máximo de arquivos retornados (padrão 10)' },
       },
-      required: ['query'],
     },
   },
   {
     name: 'memory_read',
-    description: 'Lê um arquivo de memória de um projeto (ex.: MEMORY.md, pinned.md, decisions.md, pitfalls.md, current-state.md ou episodic/<arquivo>.md).',
+    description: 'Lê um arquivo de memória de um projeto (ex.: MEMORY.md, pinned.md, decisions.md, pitfalls.md, current-state.md ou episodic/<arquivo>.md). Use project="_profile" para ler o perfil pessoal global (context/profile.md).',
     inputSchema: {
       type: 'object',
       properties: {
-        project: { type: 'string', description: 'Slug do projeto (ex.: ai-hud)' },
+        project: { type: 'string', description: 'Slug do projeto (ex.: ai-hud) ou "_profile" para o perfil pessoal global' },
         file: { type: 'string', description: 'Nome do arquivo relativo à pasta de memória (padrão MEMORY.md)' },
       },
       required: ['project'],

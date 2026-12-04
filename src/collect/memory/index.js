@@ -1,8 +1,25 @@
 // Leitura somente leitura da Base de Memória Compartilhada por projeto (camada collect/).
 const fs = require('fs');
 const path = require('path');
-const { MEMORY_FILES, projectSlug, selectDeltaSessions } = require('../../core/memory');
+const { MEMORY_FILES, PROFILE_MAX_LINES, PROFILE_REL_PATH, projectSlug, selectDeltaSessions, normalizeUserProfile } = require('../../core/memory');
 const { hashContent } = require('../../infra/workspace-paths');
+
+function readUserProfile(workspaceRoot) {
+  const full = path.join(workspaceRoot, 'context', 'profile.md');
+  const raw = readTextSafe(full);
+  const exists = !!raw.trim();
+  const capped = exists ? normalizeUserProfile(raw, PROFILE_MAX_LINES) : '';
+  const lineCount = exists ? raw.replace(/\r\n/g, '\n').trimEnd().split('\n').length : 0;
+  return {
+    exists,
+    path: PROFILE_REL_PATH,
+    filePath: full,
+    content: raw,
+    capped,
+    hash: hashContent(raw),
+    lineCount,
+  };
+}
 
 function resolveProjectMemoryDir({ workspaceRoot, project = '', cwd = '', mode = '' }) {
   const slug = projectSlug(project || cwd);
@@ -54,6 +71,7 @@ function readProjectMemory({ workspaceRoot, project = '', cwd = '', mode = '', s
   }
   const dreamState = readDreamState(resolved.dir);
   const delta = selectDeltaSessions(sessions, dreamState, { project: project || resolved.slug, cwd });
+  const profile = readUserProfile(workspaceRoot);
   return {
     project: project || resolved.slug,
     slug: resolved.slug,
@@ -63,6 +81,7 @@ function readProjectMemory({ workspaceRoot, project = '', cwd = '', mode = '', s
     hasMemory: hasAny,
     files,
     hashes,
+    profile: { exists: profile.exists, path: profile.path, lineCount: profile.lineCount },
     episodic: listEpisodicNotes(resolved.dir),
     lastDreamAt: dreamState.lastDreamAt || 0,
     lastEngine: dreamState.lastEngine || '',
@@ -190,6 +209,7 @@ function readDreamUsageLog(workspaceRoot, { limit = 50 } = {}) {
 
 module.exports = {
   resolveProjectMemoryDir,
+  readUserProfile,
   readDreamState,
   readProjectMemory,
   listAllProjectMemories,

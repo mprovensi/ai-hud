@@ -5,7 +5,9 @@
 const fs = require('fs');
 const path = require('path');
 const { handoffFileName, buildHandoffMarkdown, buildHandoffPrompt } = require('../core/handoff');
+const { buildTieredMemoryBrief } = require('../core/memory');
 const { readGitBrief } = require('../collect/file-preview');
+const { readProjectMemory, readUserProfile } = require('../collect/memory');
 const { createSharedSessions } = require('./shared-sessions');
 
 const PENDING_LINK_TTL_MS = 90 * 1000;
@@ -130,6 +132,22 @@ function createHandoff({
 
     const ts = now();
     const git = session.cwd ? await readGit(session.cwd).catch(() => ({ branch: '', status: '' })) : { branch: '', status: '' };
+    let memoryBrief = '';
+    try {
+      const wsRoot = path.join(dataDir, 'workspace');
+      const mem = readProjectMemory({ workspaceRoot: wsRoot, project: session.project || '', cwd: session.cwd || '' });
+      const profile = readUserProfile(wsRoot);
+      memoryBrief = buildTieredMemoryBrief({
+        pinnedMd: (mem.files && mem.files['pinned.md']) || '',
+        profileMd: profile.exists ? profile.capped : '',
+        memoryMd: (mem.files && mem.files['MEMORY.md']) || '',
+        currentStateMd: (mem.files && mem.files['current-state.md']) || '',
+        decisionsMd: (mem.files && mem.files['decisions.md']) || '',
+        pitfallsMd: (mem.files && mem.files['pitfalls.md']) || '',
+        project: session.project || '',
+        maxChars: 2000,
+      });
+    } catch {}
     const markdown = buildHandoffMarkdown(session, {
       note,
       targetTool: tool,
@@ -137,6 +155,7 @@ function createHandoff({
       gitStatus: git.status,
       cardTitle,
       docRef,
+      memoryBrief,
       now: ts,
     });
 

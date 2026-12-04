@@ -10,6 +10,7 @@ const {
   MEMORY_FILES,
   DEFAULT_DREAM_ENGINES,
   DREAM_BATCH_SIZE,
+  sessionMatchesProject,
   selectDeltaSessions,
   selectDreamBatch,
   buildSessionDigest,
@@ -19,11 +20,13 @@ const {
   formatDreamUsageCompact,
   selectDreamEngine,
   buildBridgeSnippet,
+  buildZeroLlmCurrentState,
 } = require('../../core/memory');
 const { redactSecrets } = require('../../core/redact');
 const { resolveWorkspaceRoot, hashContent, writeAtomic, writeAtomicWithBackup, resolveSafeContainedTarget } = require('../../infra/workspace-paths');
 const { readWorkspaceJson } = require('../../collect/workspace');
-const { resolveProjectMemoryDir, readDreamState, readProjectMemory, listAllProjectMemories, collectMemorySessions } = require('../../collect/memory');
+const { readPortableBoard } = require('../../collect/workspace/project-docs');
+const { resolveProjectMemoryDir, readUserProfile, readDreamState, readProjectMemory, listAllProjectMemories, collectMemorySessions } = require('../../collect/memory');
 const { readProjectGit } = require('../../collect/file-preview');
 const { hasExe } = require('../../collect/capabilities');
 
@@ -201,7 +204,8 @@ function createMemoryActions({
     }
     fs.mkdirSync(resolved.dir, { recursive: true });
     const rel = resolved.mode === 'in-repo' ? '.ai-memory' : resolved.dir.replace(/\\/g, '/');
-    const snippet = buildBridgeSnippet(rel);
+    const profile = readUserProfile(root());
+    const snippet = buildBridgeSnippet(rel, { hasProfile: profile.exists, profileRef: profile.path });
     const updated = [];
     for (const fname of ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) {
       const check = resolveSafeContainedTarget(cwd, fname);
@@ -428,6 +432,75 @@ function createMemoryActions({
     }
   }
 
+  // Atualiza `current-state.md` de forma 100% determinística (0 chamadas de LLM, 0 tokens):
+  // usa Git (branch/modified/commits), Quadro portátil (.ai-workspace/board.card.json) e sessões recentes.
+  async function refreshStateZeroLlm({ project = '', cwd = '', mode = '' } = {}) {
+    const resolved = resolveProjectMemoryDir({ workspaceRoot: root(), project, cwd, mode });
+    const containmentRoot = resolved.mode === 'in-repo' && cwd ? cwd : root();
+    const target = path.join(resolved.dir, 'current-state.md');
+    if (containmentRoot && fs.existsSync(containmentRoot)) {
+      const check = resolveSafeContainedTarget(containmentRoot, target);
+      if (!check.ok) return { status: 403, body: check.error || 'Destino de memória fora da raiz autorizada.' };
+    }
+
+    const sessions = collectMemorySessions(collector);
+    const matchingSessions = sessions.filter((s) => sessionMatchesProject(s, { project: project || resolved.slug, cwd }));
+    const existingStateMd = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
+
+    let git = null;
+    if (cwd && fs.existsSync(cwd)) {
+      const g = await readProjectGit(cwd, exec).catch(() => null);
+      if (g && g.status === 200 && g.body) git = g.body;
+    }
+
+    let boardItems = [];
+    if (cwd && fs.existsSync(cwd)) {
+      const b = readPortableBoard(cwd);
+      if (b && b.status === 200 && b.body && b.body.exists && b.body.content && Array.isArray(b.body.content.items)) {
+        boardItems = b.body.content.items;
+      }
+    }
+
+    const ts = now();
+    const projectLabel = project || resolved.slug;
+    const content = buildZeroLlmCurrentState({
+      project: projectLabel,
+      git,
+      sessions: matchingSessions,
+      boardItems,
+      existingStateMd,
+      now: ts,
+    });
+
+    try {
+      fs.mkdirSync(resolved.dir, { recursive: true });
+      writeAtomicWithBackup({
+        filePath: target,
+        content,
+        backupDir: path.join(root(), '.ai-workspace', 'backups', 'memory-edits', resolved.slug),
+        tag: 'current-state.md',
+        rootDir: containmentRoot && fs.existsSync(containmentRoot) ? containmentRoot : '',
+      });
+    } catch (e) {
+      return { status: e.status || 500, body: e.message || 'Falha ao atualizar current-state.md (0-LLM).' };
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        tokensUsed: 0,
+        llmCalls: 0,
+        project: projectLabel,
+        slug: resolved.slug,
+        mode: resolved.mode,
+        file: 'current-state.md',
+        hash: hashContent(content),
+        content,
+      },
+    };
+  }
+
   function undoDream({ project = '', cwd = '', mode = '' }) {
     const resolved = resolveProjectMemoryDir({ workspaceRoot: root(), project, cwd, mode });
     const base = path.join(root(), '.ai-workspace', 'backups', 'memory', resolved.slug);
@@ -552,7 +625,7 @@ function createMemoryActions({
     if (schedulerTimer) { clearInterval(schedulerTimer); schedulerTimer = null; }
   }
 
-  return { saveMemoryFile, installBridges, dream, undoDream, runScheduledCycle, startScheduler, stopScheduler };
+  return { saveMemoryFile, installBridges, dream, refreshStateZeroLlm, undoDream, runScheduledCycle, startScheduler, stopScheduler };
 }
 
 module.exports = { createMemoryActions };

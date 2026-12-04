@@ -3,6 +3,8 @@ const { normalizePath, samePath } = require('./path-guard');
 const { redactSecrets } = require('./redact');
 
 const MEMORY_MAX_LINES = 150;
+const PROFILE_MAX_LINES = 50;
+const PROFILE_REL_PATH = 'context/profile.md';
 const MEMORY_FILES = Object.freeze(['MEMORY.md', 'current-state.md', 'pinned.md', 'decisions.md', 'pitfalls.md', 'dream-log.md']);
 const EDITABLE_MEMORY_FILES = Object.freeze(['MEMORY.md', 'current-state.md', 'pinned.md', 'decisions.md', 'pitfalls.md']);
 const DEFAULT_DREAM_ENGINES = Object.freeze(['Ollama', 'Gemini', 'Codex', 'Claude Code']);
@@ -323,21 +325,301 @@ function selectDreamEngine({
   return { engine: null, model: '', reason: skipped.length ? skipped.join('; ') : 'nenhum motor configurado' };
 }
 
-function buildBridgeSnippet(memoryRelDir = '.ai-memory') {
-  const dir = normalizePath(memoryRelDir, 'linux').replace(/\/+$/, '');
-  return [
-    '<!-- ai-hud-memory-bridge:start -->',
-    '## Memória Compartilhada e Quadro do Projeto (AI HUD)',
-    `Antes de iniciar, consulte \`${dir}/pinned.md\`, \`${dir}/MEMORY.md\` e \`${dir}/current-state.md\`.`,
-    `Quando relevante, consulte histórico em \`${dir}/decisions.md\`, \`${dir}/pitfalls.md\` e \`${dir}/sessions/\`.`,
-    'O Quadro do projeto fica em `.ai-workspace/board.card.json` (`ai-card` v1; status: `idea`, `spec`, `in-progress`, `review`, `done`). Quando solicitado a auditar ou concluir tarefas, prefira as tools MCP `board_read` / `board_update_status` (ou atualize o JSON preservando o schema e os checkboxes `- [x]` em `docRef`).',
-    '<!-- ai-hud-memory-bridge:end -->',
-  ].join('\n');
+function normalizeUserProfile(markdown, maxLines = PROFILE_MAX_LINES) {
+  const raw = String(markdown || '').trim();
+  if (!raw) return '';
+  const safe = redactSecrets(raw).text;
+  const lines = safe.replace(/\r\n/g, '\n').trimEnd().split('\n');
+  if (lines.length <= maxLines) return lines.join('\n') + '\n';
+  const kept = lines.slice(0, Math.max(8, maxLines - 1));
+  kept.push(`*(perfil resumido ao limite de ${maxLines} linhas)*`);
+  return kept.join('\n') + '\n';
 }
 
-function formatMemoryContextBlock({ pinnedMd = '', memoryMd = '', currentStateMd = '' }) {
+// Extrai itens/seções mais relevantes de um arquivo Markdown em formato de índice compacto de 1 linha (camada L1).
+function extractOneLineSummary(markdown, { maxItems = 5, maxCharsPerItem = 140, preferTail = false } = {}) {
+  const safe = redactSecrets(String(markdown || '')).text.replace(/\r\n/g, '\n');
+  const lines = safe.split('\n');
+  const picked = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || /^<!--/.test(line) || /^---+$/.test(line)) continue;
+    if (/^#\s+/.test(line)) continue; // ignora H1 genérico do arquivo
+    if (/^[-*+]\s+/.test(line)) {
+      const text = line.replace(/^[-*+]\s+/, '').replace(/\s+/g, ' ').trim();
+      if (text) picked.push(clip(text, maxCharsPerItem));
+      continue;
+    }
+    if (/^#{2,3}\s+/.test(line)) {
+      const heading = line.replace(/^#{2,3}\s+/, '').replace(/\s+/g, ' ').trim();
+      if (heading) picked.push(clip(heading, maxCharsPerItem));
+    }
+  }
+  if (!picked.length) {
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || /^#/.test(line) || /^>/.test(line)) continue;
+      picked.push(clip(line.replace(/\s+/g, ' '), maxCharsPerItem));
+      if (picked.length >= maxItems) break;
+    }
+  }
+  const unique = [];
+  const seen = new Set();
+  for (const item of picked) {
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  if (unique.length <= maxItems) return unique;
+  return preferTail ? unique.slice(-maxItems) : unique.slice(0, maxItems);
+}
+
+// Monta briefing em camadas L0 / L1 / L2 (Progressive Disclosure) com orçamento rígido de caracteres:
+// - L0: `pinned.md` (sempre preservado intacto primeiro) + perfil pessoal transversal (fallback abaixo das regras do repo/projeto)
+// - L1: índice compacto de 1 linha de `current-state.md`, `MEMORY.md`, `decisions.md` e `pitfalls.md` no saldo restante
+// - L2: ponteiro curto para leitura completa sob demanda via MCP (`memory_read` / `memory_search`)
+function buildTieredMemoryBrief({
+  pinnedMd = '',
+  profileMd = '',
+  memoryMd = '',
+  currentStateMd = '',
+  decisionsMd = '',
+  pitfallsMd = '',
+  project = '',
+  maxChars = 3000,
+} = {}) {
+  const budget = Math.max(400, Number(maxChars) || 3000);
+  const sections = [];
+  let used = 0;
+
+  const tryPush = (block, { mustInclude = false } = {}) => {
+    const clean = String(block || '').trim();
+    if (!clean) return false;
+    const sep = sections.length ? 2 : 0;
+    if (used + sep + clean.length <= budget) {
+      sections.push(clean);
+      used += sep + clean.length;
+      return true;
+    }
+    if (mustInclude) {
+      const avail = Math.max(0, budget - used - sep);
+      if (avail > 40) {
+        const clipped = clip(clean, avail);
+        sections.push(clipped);
+        used += sep + clipped.length;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // L2 footer reservado (~130 chars) para garantir ponteiro sob demanda se houver conteúdo L1/L2
+  const hasL2Files = !!(String(memoryMd || '').trim() || String(decisionsMd || '').trim() || String(pitfallsMd || '').trim() || String(currentStateMd || '').trim());
+  const l2Footer = hasL2Files
+    ? `_Detalhes completos (L2): use MCP \`memory_read\` / \`memory_search\`${project ? ` (project="${projectSlug(project)}")` : ''} apenas quando precisar._`
+    : '';
+  const reserveFooter = l2Footer ? l2Footer.length + 2 : 0;
+
+  // ---- L0: Regras fixadas do projeto (nunca descartadas por arquivos longos) ----
+  const safePinned = redactSecrets(String(pinnedMd || '').trim()).text;
+  if (safePinned) {
+    tryPush(`### Regras Fixadas (L0 · pinned.md)\n${safePinned}`, { mustInclude: true });
+  }
+
+  // ---- L0 fallback: Perfil pessoal transversal (sempre abaixo de regras do repo e do projeto) ----
+  const normProfile = normalizeUserProfile(profileMd, PROFILE_MAX_LINES).trim();
+  if (normProfile) {
+    const profileMax = Math.max(240, Math.min(900, Math.floor((budget - used - reserveFooter) * 0.45)));
+    if (budget - used - reserveFooter > 120) {
+      const profileBody = normProfile.length <= profileMax ? normProfile : clip(normProfile, profileMax);
+      tryPush(`### Perfil Pessoal (L0 fallback · abaixo das regras do repo/projeto)\n${profileBody}`);
+    }
+  }
+
+  // ---- L1: Índices enxutos de 1 linha no orçamento restante ----
+  const l1Sources = [
+    { label: 'Estado atual (`current-state.md`)', text: currentStateMd, maxItems: 5, preferTail: false },
+    { label: 'Resumo do projeto (`MEMORY.md`)', text: memoryMd, maxItems: 5, preferTail: false },
+    { label: 'Decisões recentes (`decisions.md`)', text: decisionsMd, maxItems: 4, preferTail: true },
+    { label: 'Armadilhas (`pitfalls.md`)', text: pitfallsMd, maxItems: 4, preferTail: true },
+  ];
+
+  const l1Lines = [];
+  for (const src of l1Sources) {
+    const items = extractOneLineSummary(src.text, { maxItems: src.maxItems, maxCharsPerItem: 120, preferTail: src.preferTail });
+    if (!items.length) continue;
+    l1Lines.push(`- **${src.label}:** ${items.join(' · ')}`);
+  }
+
+  if (l1Lines.length) {
+    const availForL1 = budget - used - reserveFooter - (sections.length ? 2 : 0);
+    const header = '### Índice de Memória (L1)';
+    if (availForL1 > header.length + 30) {
+      let acc = header;
+      for (const line of l1Lines) {
+        if (acc.length + 1 + line.length <= availForL1) {
+          acc += `\n${line}`;
+        } else {
+          const rem = availForL1 - acc.length - 1;
+          if (rem > 36) acc += `\n${clip(line, rem)}`;
+          break;
+        }
+      }
+      if (acc.length > header.length) tryPush(acc);
+    }
+  }
+
+  if (l2Footer) tryPush(l2Footer);
+
+  return sections.join('\n\n');
+}
+
+function extractManualNotesSection(existingStateMd = '') {
+  const raw = String(existingStateMd || '').replace(/\r\n/g, '\n');
+  const m = /^##\s+Notas manuais\s*$/im.exec(raw);
+  if (!m) return '';
+  const after = raw.slice(m.index + m[0].length);
+  const nextHeading = /\n##\s+/.exec(after);
+  const body = (nextHeading ? after.slice(0, nextHeading.index) : after).trim();
+  return body;
+}
+
+// Síntese determinística (0 chamadas de LLM, 0 tokens) de `current-state.md` a partir de Git + Board + Sessões recentes.
+function buildZeroLlmCurrentState({
+  project = '',
+  git = null,
+  sessions = [],
+  boardItems = [],
+  existingStateMd = '',
+  now = Date.now(),
+} = {}) {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const stamp = new Date(now).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  const title = String(project || 'Projeto').trim();
+  const lines = [
+    `# Estado atual — ${title}`,
+    '',
+    `> Atualizado automaticamente em ${stamp} (0-LLM · 0 tokens)`,
+    '',
+  ];
+
+  // 1. Estado do Git (branch, alterações pendentes e últimos commits)
+  if (git && git.isRepo) {
+    lines.push('## Git');
+    lines.push(`- **Branch:** \`${git.branch || 'HEAD'}\``);
+    const mod = Array.isArray(git.modified) ? git.modified : [];
+    if (mod.length) {
+      const sample = mod.slice(0, 10).map((m) => `\`${m.code ? `${m.code} ` : ''}${m.path}\``).join(', ');
+      lines.push(`- **Alterações não commitadas (${mod.length}):** ${sample}${mod.length > 10 ? ` (+${mod.length - 10})` : ''}`);
+    } else {
+      lines.push('- **Working tree:** limpo');
+    }
+    const commits = Array.isArray(git.commits) ? git.commits.slice(0, 5) : [];
+    if (commits.length) {
+      lines.push('- **Commits recentes:**');
+      for (const c of commits) {
+        const cDay = c.date ? ` (${String(c.date).slice(0, 10)})` : '';
+        lines.push(`  - \`${c.hash}\`${cDay} ${clip(c.message || '', 110)}`);
+      }
+    }
+    lines.push('');
+  }
+
+  // 2. Tarefas ativas no Quadro (.ai-workspace/board.card.json)
+  const activeCards = (Array.isArray(boardItems) ? boardItems : [])
+    .filter((it) => it && !it.archived && ['in-progress', 'review', 'spec'].includes(it.status || 'idea'));
+  if (activeCards.length) {
+    const order = { 'in-progress': 0, review: 1, spec: 2 };
+    activeCards.sort((a, b) => (order[a.status] - order[b.status]) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
+    const labelMap = { 'in-progress': 'Em andamento', review: 'Revisão', spec: 'Spec/Plano' };
+    lines.push('## Tarefas ativas no Quadro');
+    for (const it of activeCards.slice(0, 10)) {
+      const docPart = it.docRef ? ` (\`${it.docRef}\`)` : '';
+      lines.push(`- [${labelMap[it.status] || it.status}] ${clip(it.title || it.id, 110)}${docPart}`);
+    }
+    lines.push('');
+  }
+
+  // 3. Sessões recentes e último resultado de testes
+  const recent = (Array.isArray(sessions) ? sessions : [])
+    .filter((s) => s && !s.subagent)
+    .slice()
+    .sort((a, b) => (Date.parse(b.end || b.start || 0) || 0) - (Date.parse(a.end || a.start || 0) || 0))
+    .slice(0, 6);
+
+  if (recent.length) {
+    const withTests = recent.find((s) => s.testRun);
+    if (withTests && withTests.testRun) {
+      lines.push('## Testes');
+      lines.push(`- **Última execução:** ${withTests.testRun.ok ? 'PASSOU' : 'FALHOU'}${withTests.testRun.command ? ` (\`${clip(withTests.testRun.command, 90)}\`)` : ''}`);
+      if (withTests.testRun.summary) lines.push(`- **Resumo:** ${clip(withTests.testRun.summary, 180)}`);
+      lines.push('');
+    }
+
+    const touchedFiles = [];
+    const seenF = new Set();
+    for (const s of recent) {
+      for (const f of Object.keys(s.files || {})) {
+        if (!seenF.has(f)) { seenF.add(f); touchedFiles.push(f); }
+      }
+    }
+    if (touchedFiles.length) {
+      lines.push('## Arquivos tocados recentemente');
+      lines.push(`- ${touchedFiles.slice(0, 12).map((f) => `\`${f}\``).join(', ')}${touchedFiles.length > 12 ? ` (+${touchedFiles.length - 12})` : ''}`);
+      lines.push('');
+    }
+
+    lines.push('## Sessões recentes');
+    for (const s of recent.slice(0, 5)) {
+      const sDay = String(s.end || s.start || day).slice(0, 10);
+      const topic = clip(s.alias || s.title || s.firstPrompt || s.lastPrompt || '(sem título)', 100);
+      lines.push(`- [${s.tool || 'IA'} · ${sDay}${s.machine ? ` · ${s.machine}` : ''}] ${topic}`);
+    }
+    lines.push('');
+  }
+
+  if ((!git || !git.isRepo) && !activeCards.length && !recent.length) {
+    lines.push('*(nenhuma atividade recente de Git, Quadro ou sessões detectada)*');
+    lines.push('');
+  }
+
+  // Preserva notas manuais anteriores do usuário, se existirem
+  const manual = extractManualNotesSection(existingStateMd);
+  if (manual) {
+    lines.push('## Notas manuais');
+    lines.push(manual);
+    lines.push('');
+  }
+
+  const safe = redactSecrets(lines.join('\n')).text;
+  return enforceLineCap(safe, 120);
+}
+
+function buildBridgeSnippet(memoryRelDir = '.ai-memory', { hasProfile = false, profileRef = 'context/profile.md' } = {}) {
+  const dir = normalizePath(memoryRelDir, 'linux').replace(/\/+$/, '');
+  const lines = [
+    '<!-- ai-hud-memory-bridge:start -->',
+    '## Memória Compartilhada e Quadro do Projeto (AI HUD)',
+    'Ordem de precedência: **1) pedido atual > 2) regras deste repositório > 3) memória do projeto > 4) perfil pessoal global**.',
+    `- **L0/L1 (leia primeiro):** consulte \`${dir}/pinned.md\` e \`${dir}/current-state.md\` (e \`${dir}/MEMORY.md\` se precisar de contexto arquitetural).`,
+    `- **L2 (sob demanda):** consulte \`${dir}/decisions.md\`, \`${dir}/pitfalls.md\` e \`${dir}/sessions/\` apenas quando relevante, preferindo MCP \`memory_search\` (aceita \`filePath\`) ou \`memory_read\`.`,
+  ];
+  if (hasProfile) {
+    lines.push(`- **Perfil pessoal (fallback):** consulte via MCP \`memory_read(project: "_profile")\` (\`${profileRef}\`) quando o repositório não especificar preferência.`);
+  }
+  lines.push('- **Quadro portátil:** `.ai-workspace/board.card.json` (`ai-card` v1; status: `idea`, `spec`, `in-progress`, `review`, `done`). Prefira MCP `board_read` / `board_update_status` (sincronizando checkboxes `- [x]` em `docRef`).');
+  lines.push('<!-- ai-hud-memory-bridge:end -->');
+  return lines.join('\n');
+}
+
+function formatMemoryContextBlock({ pinnedMd = '', memoryMd = '', currentStateMd = '', profileMd = '', decisionsMd = '', pitfallsMd = '', maxChars = 0 }) {
+  if (maxChars > 0) {
+    return buildTieredMemoryBrief({ pinnedMd, profileMd, memoryMd, currentStateMd, decisionsMd, pitfallsMd, maxChars });
+  }
   const parts = [];
   if (pinnedMd.trim()) parts.push(`## Regras Fixadas (pinned)\n${pinnedMd.trim()}`);
+  if (profileMd && profileMd.trim()) parts.push(`## Perfil Pessoal (fallback)\n${normalizeUserProfile(profileMd).trim()}`);
   if (memoryMd.trim()) parts.push(`## Memória do Projeto\n${memoryMd.trim()}`);
   if (currentStateMd.trim()) parts.push(`## Estado Atual\n${currentStateMd.trim()}`);
   return parts.join('\n\n');
@@ -345,12 +627,18 @@ function formatMemoryContextBlock({ pinnedMd = '', memoryMd = '', currentStateMd
 
 module.exports = {
   MEMORY_MAX_LINES,
+  PROFILE_MAX_LINES,
+  PROFILE_REL_PATH,
   MEMORY_FILES,
   EDITABLE_MEMORY_FILES,
   DEFAULT_DREAM_ENGINES,
   DREAM_BATCH_SIZE,
   projectSlug,
   enforceLineCap,
+  normalizeUserProfile,
+  extractOneLineSummary,
+  buildTieredMemoryBrief,
+  buildZeroLlmCurrentState,
   sessionMatchesProject,
   selectDeltaSessions,
   selectDreamBatch,

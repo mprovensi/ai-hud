@@ -30,6 +30,7 @@ function buildHandoffMarkdown(session, {
   gitStatus = '',
   cardTitle = '',
   docRef = '',
+  memoryBrief = '',
   maxTurns = 10,
   now = Date.now(),
 } = {}) {
@@ -58,6 +59,12 @@ function buildHandoffMarkdown(session, {
   if (note && String(note).trim()) {
     lines.push('## Instrução do usuário para esta continuação');
     lines.push(clipBlock(note, 1000));
+    lines.push('');
+  }
+
+  if (memoryBrief && String(memoryBrief).trim()) {
+    lines.push('## Contexto de memória (L0/L1)');
+    lines.push(clipBlock(memoryBrief, 2400));
     lines.push('');
   }
 

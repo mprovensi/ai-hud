@@ -145,6 +145,7 @@ export function App() {
 
   // Workspaces iniciam colapsados na sidebar; usuário expande os que desejar ver
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [handoffsOpen, setHandoffsOpen] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
 
   // Gaveta lateral direita em altura total para Nova Conversa
@@ -1127,42 +1128,76 @@ export function App() {
               <span className="ell">Skills & Plugins</span>
             </button>
 
-            {([
-              ['context', 'Contexto Global', BookOpen],
-              ['knowledge', 'Conhecimento', FileText],
-              ['skills', 'Skills', Sparkles],
-            ] as const).map(([area, label, Icon]) => (
-              <div key={area}>
+            {/* Contexto Global (Perfil Pessoal profile.md + regras transversais) */}
+            <div>
+              <div className="sb-sec">
+                <span>Contexto Global</span>
+                <button className="btn btn-sm btn-icon" style={{ padding: 2 }} title="Novo arquivo em context/ (ex.: profile.md)" onClick={() => createGlobalDoc('context')}>
+                  <Plus size={12} />
+                </button>
+              </div>
+              {(ws?.context || []).map((f) => (
+                <button
+                  key={f.name}
+                  className={`sb-item ${selection?.kind === 'doc' && selection.area === 'context' && selection.name === f.name ? 'active' : ''}`}
+                  onClick={() => setSelection({ kind: 'doc', area: 'context', name: f.name })}
+                  title={f.name === 'profile.md' ? 'Perfil pessoal transversal aplicado como fallback abaixo das regras do projeto' : f.name}
+                >
+                  <BookOpen size={13} color={selection?.kind === 'doc' && selection.area === 'context' && selection.name === f.name ? 'var(--accent)' : 'var(--muted)'} style={{ flexShrink: 0 }} />
+                  <span className="ell">{f.name === 'profile.md' ? 'Perfil Pessoal (profile.md)' : f.name}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Conhecimento: só aparece se houver documentos criados (evita seção vazia na sidebar) */}
+            {(ws?.knowledge?.length || 0) > 0 && (
+              <div>
                 <div className="sb-sec">
-                  <span>{label}</span>
-                  <button className="btn btn-sm btn-icon" style={{ padding: 2 }} title={`Novo arquivo em ${area}/`} onClick={() => createGlobalDoc(area)}>
+                  <span>Conhecimento</span>
+                  <button className="btn btn-sm btn-icon" style={{ padding: 2 }} title="Novo arquivo em knowledge/" onClick={() => createGlobalDoc('knowledge')}>
                     <Plus size={12} />
                   </button>
                 </div>
-                {(ws?.[area] || []).map((f) => (
+                {(ws?.knowledge || []).map((f) => (
                   <button
                     key={f.name}
-                    className={`sb-item ${selection?.kind === 'doc' && selection.area === area && selection.name === f.name ? 'active' : ''}`}
-                    onClick={() => setSelection({ kind: 'doc', area, name: f.name })}
+                    className={`sb-item ${selection?.kind === 'doc' && selection.area === 'knowledge' && selection.name === f.name ? 'active' : ''}`}
+                    onClick={() => setSelection({ kind: 'doc', area: 'knowledge', name: f.name })}
                   >
-                    <Icon size={13} color="var(--muted)" style={{ flexShrink: 0 }} />
+                    <FileText size={13} color="var(--muted)" style={{ flexShrink: 0 }} />
                     <span className="ell">{f.name}</span>
                   </button>
                 ))}
               </div>
-            ))}
+            )}
 
-            <div className="sb-sec"><span>Handoffs ({ws?.handoffs?.length || 0})</span></div>
-            {(ws?.handoffs || []).slice(0, 10).map((f) => (
-              <button
-                key={f.name}
-                className={`sb-item ${selection?.kind === 'doc' && selection.area === 'handoffs' && selection.name === f.name ? 'active' : ''}`}
-                onClick={() => setSelection({ kind: 'doc', area: 'handoffs', name: f.name })}
-              >
-                <GitFork size={13} color="var(--muted)" style={{ flexShrink: 0 }} />
-                <span className="ell">{f.name}</span>
-              </button>
-            ))}
+            {/* Handoffs: recolhido por padrão para não poluir a sidebar (acessível em 1 clique quando existir) */}
+            {(ws?.handoffs?.length || 0) > 0 && (
+              <div>
+                <button
+                  type="button"
+                  className="sb-sec"
+                  style={{ width: '100%', cursor: 'pointer', textAlign: 'left' }}
+                  onClick={() => setHandoffsOpen((v) => !v)}
+                  title="Expandir ou recolher histórico técnico de handoffs"
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    {handoffsOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                    Handoffs ({ws?.handoffs?.length || 0})
+                  </span>
+                </button>
+                {handoffsOpen && (ws?.handoffs || []).slice(0, 10).map((f) => (
+                  <button
+                    key={f.name}
+                    className={`sb-item ${selection?.kind === 'doc' && selection.area === 'handoffs' && selection.name === f.name ? 'active' : ''}`}
+                    onClick={() => setSelection({ kind: 'doc', area: 'handoffs', name: f.name })}
+                  >
+                    <GitFork size={13} color="var(--muted)" style={{ flexShrink: 0 }} />
+                    <span className="ell">{f.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {hiddenCount > 0 && (

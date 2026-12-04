@@ -161,8 +161,13 @@ class Peers {
     return mergeSnapshots({ local, localName, list: this.list, live: this.live(Date.now()), ollamasFor: (p, connected) => this.ollamasForPeer(p, connected) });
   }
 
-  // Repasse de ações; resolve { status, json, text }
-  forward(peer, method, route, body) { return call(peer, method, route, body, 30e3); }
+  // Repasse de ações; resolve { status, json, text }.
+  // Se o peer já está offline (sem resposta recente), usa timeout curto (3 s) para não travar a UI por 30 s.
+  forward(peer, method, route, body, timeoutMs = 30e3) {
+    const isOffline = Boolean(peer && peer.error && (!peer.at || Date.now() - peer.at >= STALE_MS));
+    const effectiveTimeout = isOffline ? Math.min(timeoutMs, 3000) : timeoutMs;
+    return call(peer, method, route, body, effectiveTimeout);
+  }
   broadcast(method, route, body) { return Promise.all(this.list.map((p) => call(p, method, route, body).catch(() => null))); }
 }
 

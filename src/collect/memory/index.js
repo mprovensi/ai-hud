@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { MEMORY_FILES, PROFILE_MAX_LINES, PROFILE_REL_PATH, projectSlug, selectDeltaSessions, normalizeUserProfile } = require('../../core/memory');
+const { detectPathPlatform } = require('../../core/path-guard');
 const { hashContent } = require('../../infra/workspace-paths');
 
 function readUserProfile(workspaceRoot) {
@@ -23,7 +24,8 @@ function readUserProfile(workspaceRoot) {
 
 function resolveProjectMemoryDir({ workspaceRoot, project = '', cwd = '', mode = '' }) {
   const slug = projectSlug(project || cwd);
-  const inRepoDir = cwd ? path.join(cwd, '.ai-memory') : '';
+  const crossOsCwd = !!cwd && detectPathPlatform(cwd, process.platform) !== process.platform;
+  const inRepoDir = cwd && !crossOsCwd ? path.join(cwd, '.ai-memory') : '';
   const hubDir = path.join(workspaceRoot, 'memory', slug);
 
   if (mode === 'in-repo' && inRepoDir) return { dir: inRepoDir, mode: 'in-repo', slug };

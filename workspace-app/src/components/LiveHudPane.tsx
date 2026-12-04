@@ -219,6 +219,7 @@ export function LiveHudPane({
   const [selectedId, setSelectedId] = useState<string>('');
   const [viewMode, setViewMode] = useState<'conversation' | 'terminal'>('conversation');
   const [detail, setDetail] = useState<SessionDetail | null>(null);
+  const [detailError, setDetailError] = useState<string>('');
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; download: string; name: string } | null>(null);
@@ -270,12 +271,13 @@ export function LiveHudPane({
 
   const activeDetail = detail && detail.id === selectedId ? detail : null;
 
-  function fetchSessionDetail(targetId: string, expectedGen?: number) {
+  function fetchSessionDetail(targetId: string, expectedGen?: number, { reportNotFound = false } = {}) {
     if (!targetId) return Promise.resolve();
     const gen = expectedGen ?? selectionGenRef.current;
     return api.getSession(targetId)
       .then((d) => {
         if (selectedIdRef.current !== targetId || selectionGenRef.current !== gen) return;
+        setDetailError('');
         const resolvedId = (d && d.id) || targetId;
         const shouldNotifyProject =
           Boolean(pendingProjectResolveRef.current) &&
@@ -309,7 +311,14 @@ export function LiveHudPane({
           }
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (selectedIdRef.current !== targetId || selectionGenRef.current !== gen) return;
+        const msg = String((err && err.message) || 'Não foi possível carregar os detalhes da sessão.');
+        const isNotFound = /não encontrada|not found|404/i.test(msg);
+        if (!isNotFound || reportNotFound) {
+          setDetailError(msg);
+        }
+      });
   }
 
   function ensureCapsLoaded() {
@@ -437,9 +446,11 @@ export function LiveHudPane({
   useEffect(() => {
     if (!selectedId) {
       setDetail(null);
+      setDetailError('');
       prevMsgCountRef.current = 0;
       return;
     }
+    setDetailError('');
     setDetail((prev) => (prev && prev.id === selectedId ? prev : null));
     stickBottomRef.current = true;
     const gen = selectionGenRef.current;
@@ -448,7 +459,7 @@ export function LiveHudPane({
 
   // Se a sessão recém-criada ainda não gravou o .jsonl na primeira tentativa (404), reconsulta automaticamente até aparecer
   useEffect(() => {
-    if (!selectedId || activeDetail) return;
+    if (!selectedId || activeDetail || detailError) return;
     const gen = selectionGenRef.current;
     let tries = 0;
     const timer = window.setInterval(() => {
@@ -457,15 +468,16 @@ export function LiveHudPane({
         return;
       }
       tries += 1;
-      if (tries > 15) {
+      if (tries >= 6) {
         window.clearInterval(timer);
+        fetchSessionDetail(selectedId, gen, { reportNotFound: true });
         return;
       }
       fetchSessionDetail(selectedId, gen);
       if (tries % 2 === 0) onPollNow();
-    }, 1200);
+    }, 1500);
     return () => window.clearInterval(timer);
-  }, [selectedId, activeDetail, onPollNow]);
+  }, [selectedId, activeDetail, detailError, onPollNow]);
 
   // Promove alias canônico (ex.: UUID do Codex -> rollout-...-UUID) assim que aparecer no snapshot
   useEffect(() => {
@@ -912,7 +924,48 @@ export function LiveHudPane({
           )}
         </div>
       ) : !activeDetail ? (
-        <div className="empty">Carregando sessão…</div>
+        detailError ? (() => {
+          const cached = allSessions.find((s) => s.id === selectedId) || null;
+          return (
+            <div className="empty" style={{ padding: 20 }}>
+              {cached && (
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--text)', marginBottom: 4 }}>
+                    {cached.alias || cached.project}
+                  </div>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--muted)' }}>
+                    <ToolIcon tool={cached.tool} size={12} /> {cached.tool}
+                    {cached.machine && <span>· {cached.machine}</span>}
+                  </div>
+                  {cached.lastReply && (
+                    <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ds-text-soft)', textAlign: 'left', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 10px' }}>
+                      {cached.lastReply}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div style={{ color: 'var(--danger, #e57373)', fontSize: 12.5, marginBottom: 12 }}>
+                {detailError}
+              </div>
+              <div style={{ display: 'inline-flex', gap: 8 }}>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setDetailError('');
+                    fetchSessionDetail(selectedId, selectionGenRef.current, { reportNotFound: true });
+                  }}
+                >
+                  <RotateCcw size={12} /> Tentar novamente
+                </button>
+                <button className="btn btn-sm" onClick={() => setSelectedId('')}>
+                  Voltar à lista
+                </button>
+              </div>
+            </div>
+          );
+        })() : (
+          <div className="empty">Carregando sessão…</div>
+        )
       ) : (
         <div className="hud-chat-wrap">
           {/* Action / metadata sub-bar */}

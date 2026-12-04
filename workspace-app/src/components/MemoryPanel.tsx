@@ -22,6 +22,8 @@ interface Props {
 
 export function MemoryPanel({ project, cwd, onNotify }: Props) {
   const [mem, setMem] = useState<MemoryData | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('MEMORY.md');
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
@@ -30,17 +32,24 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
   const [saving, setSaving] = useState(false);
 
   async function load() {
+    setLoading(true);
+    setLoadError('');
     try {
       const data = await api.getMemory(project, cwd);
       setMem(data);
       setDraft(data.files[tab] || '');
     } catch (e) {
-      onNotify((e as Error).message, true);
+      const msg = (e as Error).message || 'Não foi possível carregar a memória compartilhada.';
+      setLoadError(msg);
+      onNotify(msg, true);
+    } finally {
+      setLoading(false);
     }
   }
 
   useEffect(() => {
     setEditing(false);
+    setMem(null);
     load();
   }, [project, cwd]);
 
@@ -127,7 +136,19 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
     }
   }
 
-  if (!mem) return <div className="empty">Carregando memória compartilhada…</div>;
+  if (!mem) {
+    if (loadError && !loading) {
+      return (
+        <div className="empty">
+          <div style={{ color: 'var(--danger, #e57373)', marginBottom: 10 }}>{loadError}</div>
+          <button className="btn btn-sm" onClick={() => load()}>
+            Tentar novamente
+          </button>
+        </div>
+      );
+    }
+    return <div className="empty">Carregando memória compartilhada…</div>;
+  }
 
   const isLog = tab === 'dream-log.md';
 

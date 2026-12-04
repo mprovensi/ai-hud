@@ -180,7 +180,11 @@ function readPortableBoard(cwd) {
   if (!fs.existsSync(target)) {
     return { status: 200, body: { ok: true, exists: false, storage: 'in-project', path: PORTABLE_BOARD_REL, content: null, hash: '' } };
   }
-  const raw = fs.readFileSync(target, 'utf8');
+  const realTarget = fs.realpathSync(target);
+  if (!isWithinRoot(realRoot, realTarget) || !fs.statSync(realTarget).isFile()) {
+    return { status: 403, error: 'board.card.json atravessa link fora do projeto.' };
+  }
+  const raw = fs.readFileSync(realTarget, 'utf8');
   let parsed = null;
   try { parsed = JSON.parse(raw); } catch {
     return { status: 422, error: 'board.card.json em .ai-workspace/ está corrompido.' };

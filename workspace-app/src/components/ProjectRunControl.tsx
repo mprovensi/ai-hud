@@ -58,14 +58,17 @@ export function ProjectRunControl({ cwd, machine = '', projectTitle = '', refres
   const [savingCfg, setSavingCfg] = useState(false);
 
   const logEndRef = useRef<HTMLDivElement | null>(null);
+  const loadSeqRef = useRef(0);
 
   async function loadAll() {
     if (!cwd) return;
+    const seq = ++loadSeqRef.current;
     try {
       const [cfgRes, stRes] = await Promise.all([
         api.getRunConfig(cwd, machine),
         api.getRunStatus(cwd, machine).catch(() => null),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setRunCfg(cfgRes.config);
       setDetectedCfg(cfgRes.detected);
       setSelectedProfileId((prev) => {
@@ -74,8 +77,10 @@ export function ProjectRunControl({ cwd, machine = '', projectTitle = '', refres
       });
       if (stRes) setStatus(stRes);
     } catch {
-      setRunCfg(null);
-      setStatus(null);
+      if (seq === loadSeqRef.current) {
+        setRunCfg(null);
+        setStatus(null);
+      }
     }
   }
 
@@ -94,10 +99,11 @@ export function ProjectRunControl({ cwd, machine = '', projectTitle = '', refres
   // Polling leve enquanto há processo rodando ou modal de logs aberto
   useEffect(() => {
     if (!cwd || (!status?.running && !logsOpen)) return;
+    let alive = true;
     const timer = window.setInterval(() => {
-      api.getRunStatus(cwd, machine).then((r) => setStatus(r)).catch(() => {});
+      api.getRunStatus(cwd, machine).then((r) => { if (alive) setStatus(r); }).catch(() => {});
     }, 1500);
-    return () => window.clearInterval(timer);
+    return () => { alive = false; window.clearInterval(timer); };
   }, [cwd, machine, status?.running, logsOpen]);
 
   // Seleciona automaticamente a 1ª aba de processo no modal de logs

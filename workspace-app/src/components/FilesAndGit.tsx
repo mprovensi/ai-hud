@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, Code2, FileCode2, Folder, FolderOpen, FolderPlus, GitBranch, GitCommitHorizontal, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { getDesktopInfo, isLocalDesktopMachine, revealInExplorerNative, trashPathNative, type DesktopInfo } from '../desktopBridge';
@@ -25,6 +25,9 @@ export function FilesAndGit({ cwd, machine = '', onNotify }: Props) {
   const [openingVsCode, setOpeningVsCode] = useState(false);
   const [desktopInfo, setDesktopInfo] = useState<DesktopInfo | null>(null);
   const [trashing, setTrashing] = useState(false);
+  const dirSeqRef = useRef(0);
+  const gitSeqRef = useRef(0);
+  const prevSeqRef = useRef(0);
 
   const isLocalDesktop = isLocalDesktopMachine(desktopInfo, machine);
 
@@ -94,42 +97,54 @@ export function FilesAndGit({ cwd, machine = '', onNotify }: Props) {
   }
 
   async function loadDir(nextDir: string) {
+    const seq = ++dirSeqRef.current;
     try {
       const r = await api.listFiles(cwd, nextDir, machine);
+      if (seq !== dirSeqRef.current) return;
       setDir(r.dir);
       setEntries(r.entries);
     } catch (e) {
-      onNotify((e as Error).message, true);
+      if (seq === dirSeqRef.current) onNotify((e as Error).message, true);
     }
   }
 
   async function loadGit() {
+    const seq = ++gitSeqRef.current;
     try {
       const g = await api.getGit(cwd, machine);
-      setGit(g);
+      if (seq === gitSeqRef.current) setGit(g);
     } catch {
-      setGit(null);
+      if (seq === gitSeqRef.current) setGit(null);
     }
   }
 
   async function openPreview(relPath: string, nextMode: 'diff' | 'content') {
+    const seq = ++prevSeqRef.current;
     setSelectedFile(relPath);
     setMode(nextMode);
+    setPreview(null);
     setLoadingPrev(true);
     try {
       const r = await api.previewFile({ cwd, path: relPath, mode: nextMode, machine });
+      if (seq !== prevSeqRef.current) return;
       setPreview(r);
     } catch (e) {
+      if (seq !== prevSeqRef.current) return;
       setPreview(null);
       onNotify((e as Error).message, true);
     } finally {
-      setLoadingPrev(false);
+      if (seq === prevSeqRef.current) setLoadingPrev(false);
     }
   }
 
   useEffect(() => {
+    prevSeqRef.current += 1;
+    setDir('');
+    setEntries([]);
+    setGit(null);
     setSelectedFile('');
     setPreview(null);
+    setLoadingPrev(false);
     loadDir('');
     loadGit();
   }, [cwd, machine]);

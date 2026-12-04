@@ -2,8 +2,10 @@
 // Suporta encaminhamento multi-máquina (?machine=) para consultar/linkar skills na máquina dona dos projetos.
 const { resolveWorkspaceRoot } = require('../../infra/workspace-paths');
 const { collectSkills } = require('../../collect/skills');
+const { createCwdAuthorizer } = require('../cwd-auth');
 
-module.exports = ({ dataDir, config, skills, peers, machineName, relay, json, text }) => {
+module.exports = ({ dataDir, config, collector, skills, peers, machineName, relay, json, text }) => {
+  const checkAuthorizedCwd = createCwdAuthorizer({ dataDir, config, collector });
   function targetPeer(machine, isLocal) {
     if (isLocal || !machine || machine === machineName || !peers) return null;
     return peers.list.find((p) => p.name === machine) || null;
@@ -19,6 +21,10 @@ module.exports = ({ dataDir, config, skills, peers, machineName, relay, json, te
       if (peer) {
         const q = `/api/skills?local=1&cwd=${encodeURIComponent(cwd)}&tool=${encodeURIComponent(tool)}`;
         return relay(res, peers.forward(peer, 'GET', q));
+      }
+      if (cwd) {
+        const chk = checkAuthorizedCwd(cwd);
+        if (!chk.ok) return text(res, 403, chk.reason);
       }
       const list = collectSkills({ workspaceRoot: resolveWorkspaceRoot(dataDir, config), cwd, tool });
       json(res, { skills: list });

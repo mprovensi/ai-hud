@@ -201,6 +201,7 @@ export function App() {
   const [runningCardExec, setRunningCardExec] = useState<(CardExecIntent & {
     sessionId: string;
     startedAt: number;
+    prevEnd: number;
     seenWorking: boolean;
   }) | null>(null);
   const [focusSessionId, setFocusSessionId] = useState('');
@@ -301,18 +302,21 @@ export function App() {
 
   // Item 4: Quando a sessão vinculada a um card executado conclui sem erro, avança o card automaticamente para a próxima fase
   const attachCardExecToSession = useCallback((sessionId: string) => {
+    const existing = [...(snap?.active || []), ...(snap?.recent || [])].find((x) => matchesSessionId(sessionId, x.id));
+    const prevEnd = existing?.end || 0;
     setPendingCardExec((cur) => {
       if (cur && cur.nextStatus && sessionId) {
         setRunningCardExec({
           ...cur,
           sessionId,
           startedAt: Date.now(),
+          prevEnd,
           seenWorking: false,
         });
       }
       return null;
     });
-  }, []);
+  }, [snap]);
 
   const handleSessionSwitched = useCallback((fromId: string, toId: string) => {
     if (!fromId || !toId) return;
@@ -340,8 +344,10 @@ export function App() {
       return;
     }
 
-    const finishedAfterStart = (s.end || 0) > runningCardExec.startedAt - 1000;
-    if ((runningCardExec.seenWorking || finishedAfterStart) && (s.state === 'waiting' || s.state === 'idle')) {
+    const finishedNewTurn = runningCardExec.prevEnd > 0
+      ? (s.end || 0) > runningCardExec.prevEnd
+      : (s.end || 0) > runningCardExec.startedAt;
+    if ((runningCardExec.seenWorking || finishedNewTurn) && (s.state === 'waiting' || s.state === 'idle')) {
       const exec = runningCardExec;
       const resolvedSessId = s.id;
       setRunningCardExec(null);
@@ -413,11 +419,15 @@ export function App() {
                   notify(`Play salvo, mas houve erro ao validar boot: ${r.bootError || 'verifique os logs'}`, true);
                 }
               })
-              .catch(() => {});
+              .catch((err) => {
+                notify(`Não foi possível configurar Play automaticamente: ${(err as Error).message}`, true);
+              });
           }
           setBoardReloadKey((k) => k + 1);
           notify(`"${exec.title}" movido automaticamente para ${exec.nextLabel}.`);
-        } catch {}
+        } catch (err) {
+          notify(`Falha ao avançar card "${exec.title}": ${(err as Error).message}`, true);
+        }
       })();
     }
   }, [runningCardExec, snap, ws, notify]);

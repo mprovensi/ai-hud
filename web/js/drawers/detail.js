@@ -944,10 +944,12 @@
       }, { id: d.id, targetTool: tool, note: note });
     };
     function loadFilePreview(fp, mode) {
+      var sid = d.id;
       filePrev = { open: true, path: fp, mode: mode || 'diff', loading: true, error: '', data: null };
       renderDetail(d);
-      var q = '/api/fs/preview?id=' + encodeURIComponent(d.id) + '&path=' + encodeURIComponent(fp) + '&mode=' + encodeURIComponent(filePrev.mode);
+      var q = '/api/fs/preview?id=' + encodeURIComponent(sid) + '&path=' + encodeURIComponent(fp) + '&mode=' + encodeURIComponent(filePrev.mode);
       request('GET', q, function (err, data) {
+        if (view !== 'detail' || detailSessionId !== sid) return;
         if (!filePrev.open || filePrev.path !== fp) return;
         filePrev.loading = false;
         if (err) { filePrev.error = err.message; filePrev.data = null; }
@@ -968,10 +970,14 @@
     if ($('fprevFile')) $('fprevFile').onclick = function () { loadFilePreview(filePrev.path, 'content'); };
     if ($('fprevClose')) $('fprevClose').onclick = function () { filePrev.open = false; renderDetail(d); };
     function loadProjectMemory() {
+      var sid = d.id;
       memUi = { open: true, loading: true, busy: false, error: '', data: null };
       renderDetail(d);
-      var q = '/api/memory?project=' + encodeURIComponent(d.project || '') + '&cwd=' + encodeURIComponent(d.cwd || '');
+      var q = '/api/memory?project=' + encodeURIComponent(d.project || '') +
+        '&cwd=' + encodeURIComponent(d.cwd || '') +
+        (d.machine ? '&machine=' + encodeURIComponent(d.machine) : '');
       request('GET', q, function (err, data) {
+        if (view !== 'detail' || detailSessionId !== sid) return;
         if (!memUi.open) return;
         memUi.loading = false;
         if (err) { memUi.error = err.message; memUi.data = null; }
@@ -1009,15 +1015,24 @@
     if ($('openMem')) $('openMem').onclick = loadProjectMemory;
     if ($('memClose')) $('memClose').onclick = function () { memUi.open = false; renderDetail(d); };
     if ($('memDream')) $('memDream').onclick = function () {
+      var sid = d.id;
       memUi.busy = true;
       renderDetail(d);
       request('POST', '/api/memory/dream', function (err, r) {
         memUi.busy = false;
-        if (err) { flash('Dreaming falhou: ' + err.message, false); renderDetail(d); return; }
-        if (r && r.skipped) { flash(r.reason || 'Nada novo para consolidar.', true); renderDetail(d); return; }
+        if (err) {
+          flash('Dreaming falhou: ' + err.message, false);
+          if (view === 'detail' && detailSessionId === sid) renderDetail(d);
+          return;
+        }
+        if (r && r.skipped) {
+          flash(r.reason || 'Nada novo para consolidar.', true);
+          if (view === 'detail' && detailSessionId === sid) renderDetail(d);
+          return;
+        }
         flash('Memória consolidada: ' + ((r && r.summary) || 'OK'));
-        loadProjectMemory();
-      }, { project: d.project || '', cwd: d.cwd || '', ignoreQuota: true });
+        if (view === 'detail' && detailSessionId === sid) loadProjectMemory();
+      }, { project: d.project || '', cwd: d.cwd || '', machine: d.machine || '', ignoreQuota: true });
     };
     if ($('closeSess')) $('closeSess').onclick = function () {
       var hasProc = d.tool === 'Claude Code' || d.where === 'ollama-run';

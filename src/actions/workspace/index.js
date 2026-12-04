@@ -203,7 +203,7 @@ function createWorkspaceActions({ dataDir, config, now = () => Date.now() }) {
       return { status: 400, body: 'Área inválida (use context, knowledge ou skills).' };
     }
     const cleanName = String(name || '').trim();
-    if (!isSafeRelativePath(cleanName) || cleanName.includes('/') || isSecretPath(cleanName)) {
+    if (!isSafeRelativePath(cleanName) || cleanName.includes('/') || cleanName.includes('\\') || isSecretPath(cleanName)) {
       return { status: 400, body: 'Nome de arquivo inválido.' };
     }
     const wsRoot = root();

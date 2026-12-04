@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -111,18 +111,20 @@ export function McpPane({ snap, onNotify }: Props) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<DraftForm | null>(null);
+  const loadSeqRef = useRef(0);
 
   const machines = (snap?.machines || []).filter((m) => m.ok).map((m) => m.name);
 
   const load = useCallback(async (targetMachine = machine) => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const r = await api.getMcpStatus(targetMachine);
-      setStatus(r);
+      if (seq === loadSeqRef.current) setStatus(r);
     } catch (e) {
-      onNotify((e as Error).message, true);
+      if (seq === loadSeqRef.current) onNotify((e as Error).message, true);
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [machine, onNotify]);
 

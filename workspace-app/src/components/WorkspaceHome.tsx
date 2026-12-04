@@ -28,6 +28,7 @@ function countProjectSessions(e: WorkspaceEntity, snap: Snapshot | null): { acti
   let active = 0;
   let attention = 0;
   for (const s of snap.active || []) {
+    if (binding?.machine && s.machine && binding.machine !== s.machine) continue;
     const p = (s.project || '').toLowerCase();
     const match = (folder && (p === folder || p.includes(folder))) || (p && title.includes(p));
     if (!match) continue;

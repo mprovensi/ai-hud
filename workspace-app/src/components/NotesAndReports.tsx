@@ -45,6 +45,8 @@ export function NotesAndReports({ mode, entityId, filePath, viewer = 'markdown',
     let cancelled = false;
     editRevRef.current += 1;
     setLoading(true);
+    setContent('');
+    setBaseHash('');
     setConflict(null);
     setDirty(false);
     if (viewer === 'html') {

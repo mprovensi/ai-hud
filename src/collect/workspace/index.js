@@ -126,15 +126,21 @@ function readGlobalDoc(workspaceRoot, area, name) {
   if (!['context', 'knowledge', 'skills', 'handoffs'].includes(area)) {
     return { status: 400, error: 'Área de documento inválida.' };
   }
-  if (!isSafeRelativePath(name) || name.includes('/') || isSecretPath(name)) {
+  const cleanName = String(name || '').trim();
+  if (!isSafeRelativePath(cleanName) || cleanName.includes('/') || cleanName.includes('\\') || isSecretPath(cleanName)) {
     return { status: 400, error: 'Nome de arquivo inválido.' };
   }
   const baseDir = area === 'handoffs' ? path.join(workspaceRoot, 'inbox', 'handoffs') : path.join(workspaceRoot, area);
-  const filePath = resolveContainedPath(baseDir, name);
+  const filePath = resolveContainedPath(baseDir, cleanName);
   if (!filePath || !isWithinRoot(baseDir, filePath)) return { status: 403, error: 'Caminho fora da área permitida.' };
   if (!fs.existsSync(filePath)) return { status: 404, error: 'Documento não encontrado.' };
-  const raw = fs.readFileSync(filePath, 'utf8');
-  return { status: 200, body: { ok: true, area, name, content: raw, hash: hashContent(raw) } };
+  const realBase = fs.realpathSync(baseDir);
+  const realFile = fs.realpathSync(filePath);
+  if (!isWithinRoot(realBase, realFile)) return { status: 403, error: 'Documento atravessa link fora da área permitida.' };
+  const st = fs.statSync(realFile);
+  if (!st.isFile() || st.size > 1024 * 1024) return { status: 413, error: 'Documento inválido ou excede 1 MB.' };
+  const raw = fs.readFileSync(realFile, 'utf8');
+  return { status: 200, body: { ok: true, area, name: cleanName, content: raw, hash: hashContent(raw) } };
 }
 
 function resolveEntityAsset(workspaceRoot, entityId, relAssetPath) {

@@ -64,11 +64,16 @@ export function ProjectDocsPane({ entityId, initialDocPath = '', onNotify, onSen
 
   // Importar 0 tokens para o Quadro
   const [importing, setImporting] = useState(false);
+  const [savedContent, setSavedContent] = useState('');
+  const listSeqRef = useRef(0);
+  const openInEditRef = useRef(false);
 
   async function loadList(selectAfter?: string) {
+    const seq = ++listSeqRef.current;
     setLoadingList(true);
     try {
       const r = await api.listProjectDocs(entityId);
+      if (seq !== listSeqRef.current) return;
       const list = r.docs || [];
       setDocs(list);
       const target = (selectAfter || initialDocPath || '').split('#')[0];
@@ -78,10 +83,12 @@ export function ProjectDocsPane({ entityId, initialDocPath = '', onNotify, onSen
         setSelectedPath(list[0]?.path || '');
       }
     } catch (e) {
-      onNotify((e as Error).message, true);
-      setDocs([]);
+      if (seq === listSeqRef.current) {
+        onNotify((e as Error).message, true);
+        setDocs([]);
+      }
     } finally {
-      setLoadingList(false);
+      if (seq === listSeqRef.current) setLoadingList(false);
     }
   }
 
@@ -111,13 +118,17 @@ export function ProjectDocsPane({ entityId, initialDocPath = '', onNotify, onSen
     setLoadingDoc(true);
     setConflict(null);
     setDirty(false);
-    setEditing(false);
+    const openEdit = openInEditRef.current;
+    openInEditRef.current = false;
+    setEditing(openEdit);
     setEstimate(null);
     setLastReview(null);
     api.getProjectDoc(entityId, selectedPath)
       .then((r) => {
         if (!alive) return;
-        setContent(r.content || '');
+        const txt = r.content || '';
+        setContent(txt);
+        setSavedContent(txt);
         setBaseHash(r.hash);
       })
       .catch((e) => { if (alive) onNotify((e as Error).message, true); })
@@ -137,6 +148,7 @@ export function ProjectDocsPane({ entityId, initialDocPath = '', onNotify, onSen
       const r = await api.saveProjectDoc({ entityId, path: sentPath, content: sentContent, baseHash: sentBaseHash });
       if (docKeyRef.current !== sentKey) return;
       setBaseHash(r.hash);
+      setSavedContent(sentContent);
       setConflict(null);
       if (editRevRef.current === sentRev) {
         setDirty(false);
@@ -180,9 +192,9 @@ export function ProjectDocsPane({ entityId, initialDocPath = '', onNotify, onSen
       setNewSpecTitle('');
       setNewSpecSummary('');
       onNotify(`Spec criada em ${r.path}`);
+      openInEditRef.current = true;
       await loadList(r.path);
       setSelectedPath(r.path);
-      setEditing(true);
     } catch (e) {
       onNotify((e as Error).message, true);
     } finally {
@@ -294,7 +306,7 @@ export function ProjectDocsPane({ entityId, initialDocPath = '', onNotify, onSen
             </button>
             {editing ? (
               <>
-                <button className="btn btn-sm" onClick={() => { setEditing(false); setDirty(false); }}>Cancelar</button>
+                <button className="btn btn-sm" onClick={() => { setContent(savedContent); setEditing(false); setDirty(false); }}>Cancelar</button>
                 <button className="btn btn-sm btn-primary" disabled={!dirty || saving} onClick={saveDoc}>
                   <Save size={13} /> {saving ? 'Salvando…' : 'Salvar'}
                 </button>

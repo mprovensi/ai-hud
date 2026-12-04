@@ -178,7 +178,12 @@ function createSpecDoc({ cwd, title = '', summary = '', folder = 'docs/specs', n
   const safeFolder = String(folder || 'docs/specs').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   if (!isSafeRelativePath(safeFolder)) return { status: 400, body: 'Pasta de destino inválida.' };
 
-  const ensured = ensurePortableDir(cwd, { now });
+  let ensured;
+  try {
+    ensured = ensurePortableDir(cwd, { now });
+  } catch (e) {
+    return { status: e.status || 403, body: e.message || 'Pasta .ai-workspace inválida.' };
+  }
   const baseSlug = slugifyEntity(cleanTitle).slice(0, 50);
   let relPath = `${safeFolder}/${baseSlug}.md`;
   let n = 2;
@@ -291,7 +296,9 @@ function undoPortableBoard({ cwd }) {
     return { status: 404, body: 'Nenhuma versão anterior do quadro disponível para desfazer.' };
   }
   const latestName = files[0];
-  const latestPath = path.join(backupDir, latestName);
+  const latestCheck = resolveSafeContainedTarget(realRoot, path.join(PORTABLE_DIR, 'backups', 'cards', latestName));
+  if (!latestCheck.ok) return { status: 403, body: latestCheck.error || 'Backup fora da pasta do projeto.' };
+  const latestPath = latestCheck.target;
   const raw = fs.readFileSync(latestPath, 'utf8');
   let parsed = null;
   try {
@@ -300,8 +307,9 @@ function undoPortableBoard({ cwd }) {
     return { status: 422, body: 'O backup anterior do quadro está corrompido.' };
   }
   const serialized = JSON.stringify(parsed, null, 2) + '\n';
-  const target = path.join(realRoot, PORTABLE_BOARD_REL);
-  writeAtomic(target, serialized);
+  const targetCheck = resolveSafeContainedTarget(realRoot, PORTABLE_BOARD_REL);
+  if (!targetCheck.ok) return { status: 403, body: targetCheck.error || 'board.card.json fora da pasta do projeto.' };
+  writeAtomic(targetCheck.target, serialized);
   try { fs.unlinkSync(latestPath); } catch {}
   return {
     status: 200,

@@ -100,10 +100,13 @@ function attachWsPty({ server, dataDir, config, webauthn, ptyManager, peers, col
     nextParams.set('t', peer.token);
     const key = crypto.randomBytes(16).toString('base64');
     const mod = target.protocol === 'https:' ? https : http;
+    const peerOffline = Boolean(peer && peer.error && (!peer.at || Date.now() - peer.at >= 60e3));
+    const upTimeout = peerOffline ? 3000 : 10000;
     const upReq = mod.request({
       hostname: target.hostname,
       port: target.port || (target.protocol === 'https:' ? 443 : 80),
       path: `/ws/pty?${nextParams.toString()}`,
+      timeout: upTimeout,
       headers: {
         Connection: 'Upgrade',
         Upgrade: 'websocket',
@@ -111,7 +114,18 @@ function attachWsPty({ server, dataDir, config, webauthn, ptyManager, peers, col
         'Sec-WebSocket-Key': key,
       },
     });
+    const onPreUpgradeClose = () => {
+      try { upReq.destroy(); } catch {}
+    };
+    socket.once('close', onPreUpgradeClose);
+    upReq.on('timeout', () => {
+      socket.removeListener('close', onPreUpgradeClose);
+      try { upReq.destroy(); } catch {}
+      rejectUpgrade(socket, 504, 'Timeout ao conectar ao terminal do peer');
+    });
     upReq.on('upgrade', (upRes, upSocket, upHead) => {
+      socket.removeListener('close', onPreUpgradeClose);
+      upReq.setTimeout(0);
       if (!isBioStillValid(auth)) {
         try { upSocket.destroy(); } catch {}
         return rejectUpgrade(socket, 401, 'Unauthorized');
@@ -149,8 +163,16 @@ function attachWsPty({ server, dataDir, config, webauthn, ptyManager, peers, col
       socket.on('close', cleanup);
       upSocket.on('close', cleanup);
     });
-    upReq.on('response', (res) => rejectUpgrade(socket, res.statusCode || 502, 'Peer recusou PTY'));
-    upReq.on('error', () => rejectUpgrade(socket, 502, 'Peer offline'));
+    upReq.on('response', (res) => {
+      socket.removeListener('close', onPreUpgradeClose);
+      try { res.resume(); } catch {}
+      try { upReq.destroy(); } catch {}
+      rejectUpgrade(socket, res.statusCode || 502, 'Peer recusou PTY');
+    });
+    upReq.on('error', () => {
+      socket.removeListener('close', onPreUpgradeClose);
+      rejectUpgrade(socket, 502, 'Peer offline');
+    });
     upReq.end();
   }
 

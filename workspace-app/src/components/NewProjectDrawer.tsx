@@ -157,7 +157,7 @@ export function NewProjectDrawer({
           }
         }
       })
-      .catch(() => {})
+      .catch((e) => onNotify((e as Error).message || 'Falha ao carregar máquinas disponíveis.', true))
       .finally(() => setLoadingCaps(false));
   }, [open, initialMode, presetGroup, editEntityId, editGroup]);
 

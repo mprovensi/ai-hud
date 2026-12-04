@@ -253,6 +253,7 @@ export function LiveHudPane({
   const selectionGenRef = useRef<number>(0);
   const preserveOnProjectChangeRef = useRef<string>('');
   const pendingProjectResolveRef = useRef<string>('');
+  const skillsFetchedForRef = useRef<string>('');
 
   // Atualiza identidade/geração da seleção e limpa detail obsoleto ao trocar de sessão
   if (selectedIdRef.current !== selectedId) {
@@ -321,7 +322,9 @@ export function LiveHudPane({
 
   function ensureCapsLoaded() {
     if (caps !== null) return;
-    api.getCapabilities().then((r) => setCaps(r.machines || [])).catch(() => setCaps([]));
+    api.getCapabilities()
+      .then((r) => setCaps(r.machines || []))
+      .catch(() => {});
   }
 
   const sessionMachineCaps = useMemo(() => {
@@ -707,8 +710,8 @@ export function LiveHudPane({
     targetTool: string;
     targetModel?: string;
     note?: string;
-  }) {
-    if (!activeDetail || sending) return;
+  }): Promise<boolean> {
+    if (!activeDetail || sending) return false;
     const targetId = activeDetail.id;
     setSending(true);
     stickBottomRef.current = true;
@@ -732,15 +735,18 @@ export function LiveHudPane({
       }
       onNotify(`${r.tool} assumiu a conversa!`);
       onPollNow();
+      // Se o usuário já mudou para outra sessão durante o await do handoff, não sobrescreve a sessão atual
+      if (selectedIdRef.current !== targetId) return true;
       if (nextId) {
         // Transição suave na mesma janela: preserva o histórico atual enquanto o novo driver carrega
-        setDetail((prev) => (prev ? { ...prev, id: nextId, tool: r.tool, state: 'working' } : prev));
+        setDetail((prev) => (prev && prev.id === targetId ? { ...prev, id: nextId, tool: r.tool, state: 'working' } : prev));
         selectedIdRef.current = nextId;
+        selectionGenRef.current += 1;
         setSelectedId(nextId);
         const gen = selectionGenRef.current;
         [700, 2000, 4200].forEach((delay) => {
           window.setTimeout(() => {
-            if (selectedIdRef.current === nextId) {
+            if (selectedIdRef.current === nextId && selectionGenRef.current === gen) {
               fetchSessionDetail(nextId, gen);
               onPollNow();
             }
@@ -748,7 +754,7 @@ export function LiveHudPane({
         });
       } else {
         // CLI lenta (>15s) ainda não emitiu UUID: mantém conversa aberta e acompanha redirecionamento transparente
-        setDetail((prev) => (prev ? { ...prev, tool: r.tool, state: 'working' } : prev));
+        setDetail((prev) => (prev && prev.id === targetId ? { ...prev, tool: r.tool, state: 'working' } : prev));
         const gen = selectionGenRef.current;
         let attempts = 0;
         const followTimer = window.setInterval(() => {
@@ -761,8 +767,10 @@ export function LiveHudPane({
           if (attempts % 2 === 0) onPollNow();
         }, 1500);
       }
+      return true;
     } catch (e) {
       onNotify((e as Error).message, true);
+      return false;
     } finally {
       setSending(false);
     }
@@ -775,15 +783,17 @@ export function LiveHudPane({
     const imgLines = readyImgs.map((img) => `[Imagem anexada: ${img.path}]`);
     const promptSent = [...imgLines, cleanText].join('\n');
 
-    // Troca transparente (lazy switch): o usuário trocou a IA no seletor do input e enviou a mensagem
+    // Troca transparente (lazy switch): preserva texto e anexos caso o handoff falhe
     if (pendingSwitch && pendingSwitch.tool && pendingSwitch.tool !== activeDetail.tool) {
-      setReplyText('');
-      setPendingImgs([]);
-      await executeTransparentSwitch({
+      const ok = await executeTransparentSwitch({
         targetTool: pendingSwitch.tool,
         targetModel: pendingSwitch.model,
         note: promptSent,
       });
+      if (ok) {
+        setReplyText('');
+        setPendingImgs([]);
+      }
       return;
     }
 
@@ -1594,10 +1604,16 @@ export function LiveHudPane({
                       setReplyText(v);
                       e.target.style.height = 'auto';
                       e.target.style.height = `${Math.min(180, Math.max(36, e.target.scrollHeight))}px`;
-                      if (v.startsWith('/') && !skills.length) {
+                      if (v.startsWith('/') && skillsFetchedForRef.current !== activeDetail.id) {
+                        const targetId = activeDetail.id;
+                        skillsFetchedForRef.current = targetId;
                         api.getSkills(activeDetail.cwd || '', activeDetail.machine || '', activeDetail.tool || '')
-                          .then((r) => setSkills(r.skills || []))
-                          .catch(() => {});
+                          .then((r) => {
+                            if (selectedIdRef.current === targetId) setSkills(r.skills || []);
+                          })
+                          .catch(() => {
+                            if (skillsFetchedForRef.current === targetId) skillsFetchedForRef.current = '';
+                          });
                       }
                     }}
                     onPaste={(e) => {

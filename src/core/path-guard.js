@@ -25,7 +25,7 @@ function isWinAbsolute(s) {
 function detectPathPlatform(raw, fallback = process.platform) {
   const s = String(raw || '').trim().replace(/^\\\\\?\\/, '');
   if (/^[a-zA-Z]:([\\/]|$)/.test(s) || /^\\\\[^\\]+\\[^\\]+/.test(s)) return 'win32';
-  if (s.startsWith('/')) return 'linux';
+  if (s.startsWith('/')) return fallback !== 'win32' ? fallback : 'linux';
   return fallback;
 }
 

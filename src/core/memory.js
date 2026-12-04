@@ -102,7 +102,7 @@ function buildSessionDigest(sessions, { maxSessions = DREAM_BATCH_SIZE, maxTurns
 
 function buildDreamPrompt({ project, existing = {}, digest = '', gitLog = '', now = Date.now() }) {
   const day = new Date(now).toISOString().slice(0, 10);
-  return [
+  return redactSecrets([
     `Você é o consolidador de memória ("Dreaming") do projeto "${project}" (${day}).`,
     'Sua tarefa é consolidar o que várias IAs (Claude, Codex, Gemini/Antigravity, Ollama) fizeram nas sessões recentes em uma base de memória compartilhada, limpa, objetiva e sem segredos.',
     '',
@@ -133,7 +133,7 @@ function buildDreamPrompt({ project, existing = {}, digest = '', gitLog = '', no
     clip(gitLog || '(indisponível)', 1500),
     '--- SESSÕES NOVAS (DELTA) ---',
     clip(digest || '(sem sessões)', 12000),
-  ].join('\n');
+  ].join('\n')).text;
 }
 
 function tryJson(str) {

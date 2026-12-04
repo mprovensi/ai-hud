@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -43,16 +43,18 @@ export function SkillsPane({ snap, onNotify }: Props) {
   const [busyKey, setBusyKey] = useState('');
   const [query, setQuery] = useState('');
   const [originFilter, setOriginFilter] = useState('all');
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async (targetMachine = machine) => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const r = await api.getSkillsCatalog(targetMachine);
-      setData(r);
+      if (seq === loadSeqRef.current) setData(r);
     } catch (e) {
-      onNotify((e as Error).message || 'Falha ao carregar catálogo de skills.', true);
+      if (seq === loadSeqRef.current) onNotify((e as Error).message || 'Falha ao carregar catálogo de skills.', true);
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [machine, onNotify]);
 

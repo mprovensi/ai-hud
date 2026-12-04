@@ -13,7 +13,7 @@
   function gauge(label, title, w, now) {
     if (!w) return '';
     var used = Math.max(0, Math.min(100, w.used)), mark = w.pace ? w.pace.expected : null;
-    return '<div class="gauge" title="' + title + '"><div class="row"><span class="lbl">' + label + '</span>' +
+    return '<div class="gauge" title="' + esc(title) + '"><div class="row"><span class="lbl">' + label + '</span>' +
       '<div class="track grow"><div class="fill" style="width:' + used + '%;background:' + levelFill(used) + '"></div>' +
       (mark != null ? '<div class="mark" style="left:' + Math.min(99, mark) + '%"></div>' : '') + '</div>' +
       '<span class="pct">' + Math.round(w.used) + '%</span></div>' +

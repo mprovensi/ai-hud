@@ -349,11 +349,17 @@ module.exports = ({ dataDir, config, collector, peers, machineName, workspace, w
         if (target.peer) {
           const pr = await forwardJson(target.peer, 'GET', `/api/workspace/project/board?local=1&cwd=${encodeURIComponent(target.cwd)}`);
           if (pr.status === 200 && pr.json) portable = pr.json;
+          else if (pr.status === 403 || pr.status === 422) {
+            return text(res, pr.status, pr.text || 'Falha ao ler board.card.json no peer.');
+          }
         } else if (!target.machine || target.machine === machineName) {
           const chk = checkAuthorizedCwd(target.cwd, false);
           if (!chk.ok) return text(res, 403, chk.reason);
           const lr = readPortableBoard(target.cwd);
           if (lr.status === 200) portable = lr.body;
+          else if (lr.status === 403 || lr.status === 422) {
+            return text(res, lr.status, lr.error || 'Falha ao ler board.card.json.');
+          }
         }
 
         if (portable && portable.exists && portable.content) {
@@ -364,9 +370,9 @@ module.exports = ({ dataDir, config, collector, peers, machineName, workspace, w
           return json(res, portable);
         }
 
-        // Ainda não existe .ai-workspace/board.card.json no projeto → migra automaticamente do espelho do Hub se existir!
+        // Ainda não existe .ai-workspace/board.card.json no projeto (resposta explícita exists: false) → migra automaticamente do espelho do Hub se existir!
         const hub = loadHubMirror();
-        if (hub && hub.status === 200 && hub.body.content) {
+        if (portable && portable.exists === false && hub && hub.status === 200 && hub.body.content) {
           if (target.peer) {
             const seeded = await forwardJson(target.peer, 'PUT', '/api/workspace/project/board?local=1', {
               cwd: target.cwd,

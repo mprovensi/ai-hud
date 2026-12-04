@@ -18,11 +18,13 @@ Sem `desde`, responde na hora. Uma versão de outro processo do servidor também
   now, tz,                 hora do PC (ms) e fuso (min): os aparelhos mostram horários pelo relógio do PC
   version,                 muda quando o conteúdo muda (desde 2026-10)
   appVersion,              versão do app web: diferente da do aparelho = mostrar "Atualizar app"
-  remoteMode,
+  remoteMode, ideListen,   modo remoto e escuta de sessões na IDE (Antigravity/VS Code)
+  voiceStt,                indica se STT local/remoto está disponível
   quotas: { claude, codex, gemini: { plan, at, error, windows: { five_hour, seven_day, pro, flash, daily: { used, resetsAt, pace } } } },
   hours[24], days[7]:      { t, 'Claude Code', Codex, Gemini }   tokens novos por hora/dia
   today:                   { 'Claude Code'|Codex|Gemini: { fresh, cacheRead } }
   sessionsToday:           { 'Claude Code', Codex, Gemini, Antigravity, Ollama }
+  costs:                   { usdToBrl, fxSource, fxUpdatedAt, today, week, month }  estimativa USD/BRL
   burn:                    { claude, codex, gemini: { start, end, used, window, points, projected, runsOutIn } }
   active[], recent[]:      cartões (abaixo); active ordenado com permissões primeiro
   machines[]:              { name, ok, error }          (hub)
@@ -30,14 +32,18 @@ Sem `desde`, responde na hora. Uma versão de outro processo do servidor também
 }
 ```
 
-Cartão: `tool, id, project, title, start, end, state (working|waiting|idle|closed|permission), lastTool,
-completedAt, tokens, prompts, lastPrompt, lastReply, lastReplyAt, context, contextWindow, key, listening,
-queued, permission, machine, pinned?, alias?, group?`. Ids de sessões de outro PC: `m<n>:<id>`.
+Cartão: `tool, id, where, model?, cwd?, project, title, start, end, state (working|waiting|idle|closed|permission),
+lastTool, completedAt, tokens, prompts, lastPrompt, lastReply, lastReplyAt, context, contextWindow, key,
+listening, queued, permission, canStop?, testFailed?, sharedSessionId?, handoffChain?, machine, pinned?,
+alias?, group?`. Ids de sessões de outro PC: `m<n>:<id>`.
 
 ## GET /api/session?id=
 
 Detalhe da sessão: os campos do cartão mais `cwd, models, input, output, cacheRead, cacheWrite, toolCalls,
-tools, subagents, subTokens, where, turns, history (Ollama), ollamaGeneration`.
+tools, files, testRun, subagents, subTokens, where, canFocus, canStop, turns, history (todas as IAs, com
+costura de handoffs), question, suggestions, sharedSession ({ id, rev, status, goal, summary, driver, tools,
+nativesCount, decisions, pending, files, links, timeline, createdAt, updatedAt }), handoffChain,
+quotaSuggestion, ollamaGeneration`.
 
 ## Ações (POST, corpo JSON)
 
@@ -47,6 +53,7 @@ tools, subagents, subTokens, where, turns, history (Ollama), ollamaGeneration`.
 | `/api/permission` | `{ id, decision: allow\|deny, session }` | `{}`; 410 se já respondido |
 | `/api/focus` | `{ id }` | `{ ok, message }` |
 | `/api/remote` | `{ on }` | `{ remoteMode }` (repassado a todos os PCs) |
+| `/api/ide-listen` | `{ on }` | `{ ideListen }` (ativa/desativa escuta contínua do hook Stop na IDE) |
 | `/api/refresh` | — | snapshot; 429 se pedido há menos de 30 s |
 | `/api/close` | `{ id }` | `{ ok, message }` (encerra/arquiva a sessão) |
 | `/api/stop` | `{ id }` | `{ ok, message }` (interrompe só o turno em execução sem encerrar a sessão) |
@@ -61,7 +68,10 @@ tools, subagents, subTokens, where, turns, history (Ollama), ollamaGeneration`.
 | Rota | Resposta |
 |---|---|
 | `GET /api/capabilities` | `{ machines: [{ name, online, local?, platform, home, pinned[], strictRemoteCwd, cwds[], tools }] }` |
-| `GET /api/skills?cwd=` | `{ skills: [{ cmd, name, description, source }] }` (comandos `/` do projeto, AI Workspace, IAs locais e builtins) |
+| `GET /api/skills?cwd=&machine=&tool=` | `{ skills: [{ cmd, name, description, source }] }` (comandos `/` do projeto autorizado, AI Workspace, IAs locais e builtins) |
+| `GET /api/skills/catalog?machine=` | Catálogo unificado de skills e plugins Claude/Codex/Antigravity/Workspace (com proxy multi-máquina) |
+| `POST /api/skills/share`, `POST /api/skills/batch-share`, `POST /api/skills/plugin-update` | Compartilha skills entre CLIs via link/cópia ou atualiza cache de plugins |
+| `GET /api/mcp/status?machine=`, `POST /api/mcp/import`, `POST /api/mcp/server`, `POST /api/mcp/delete`, `POST /api/mcp/sync`, `POST /api/mcp/install-preset` | Catálogo compartilhado de servidores MCP entre Claude Code, Codex e Antigravity (com segredos isolados em `${VAR}` e proxy multi-máquina) |
 | `GET /api/fs/preview?id=&path=&mode=diff\|content` | `{ ok, path, mode, content, truncated, binary, redacted, fallback? }` (restrito ao `cwd` da sessão ou autorizado) |
 | `GET /api/fs/image?id=&cwd=&machine=&path=&download=1` | Serve imagem binária (PNG/JPG/WEBP/GIF/SVG/BMP/ICO, até 15 MB) contida na pasta da sessão/projeto, com proxy multi-máquina e cabeçalho `Content-Disposition` opcional |
 | `GET /api/fs/project-icon?cwd=&machine=` | Detecta automaticamente e serve o ícone do projeto (`project.godot`, `manifest.json`, `icon.*`, `favicon.*`, `logo.*`), retornando `204` se inexistente (com proxy multi-máquina) |
@@ -73,7 +83,9 @@ tools, subagents, subTokens, where, turns, history (Ollama), ollamaGeneration`.
 | `GET /api/pty/status` | `{ ok, available, backend, active }` (status do PTY nativo — `win32-conpty` no Windows ou `unix-pty` no Linux/macOS) |
 | `WS /ws/pty` | WebSocket RFC 6455 nativo (`?cwd=&machine=&mode=resume\|cli\|shell&tool=&sessionId=&cols=&rows=&key=`) para terminal `xterm.js` interativo real (com proxy multi-máquina) |
 | `POST /api/fs/pick-folder` | `{ machine?, initialDir? }` → `{ ok, path, canceled }` (abre o seletor nativo de pastas do sistema operacional na máquina escolhida) |
+| `POST /api/fs/open-vscode` | `{ cwd, machine? }` → `{ ok, launched, message }` (abre a pasta autorizada no VS Code da máquina alvo) |
 | `GET / PUT /api/run/config` | Lê (com auto-detecção 0-token de Godot, Front+Back, Node, Python, Docker, Rust, Go) ou salva `<cwd>/.ai-workspace/run.json` (proxy multi-máquina) |
+| `POST /api/run/auto-configure` | Gera e valida `.ai-workspace/run.json` via IA quando o projeto ainda não tem perfil salvo |
 | `GET /api/run/status` | `{ ok, running, profileId, profileName, kind, processes: [{ id, name, pid, status, exitCode, detectedUrls[], logs[] }] }` |
 | `POST /api/run/start`, `POST /api/run/stop` | Inicia ou encerra a árvore de processos de um perfil do projeto (`{ cwd, machine?, profileId? / processId? }`, com suporte a GUI e compostos) |
 
@@ -90,8 +102,9 @@ tools, subagents, subTokens, where, turns, history (Ollama), ollamaGeneration`.
 | `GET / PUT /api/workspace/entity/file` | Lê ou grava card (`.card.json`) / Markdown com verificação `baseHash` (`409 Conflict` em edição concorrente) + backup |
 | `GET /api/workspace/entity/asset?id=&path=` | Serve `media/*` e `report.html` isolados (CSP restrita em HTML) |
 | `POST /api/workspace/entity/media` | Upload seguro de imagem (PNG/JPG/WEBP/GIF, até 10 MB) para `media/` da entidade |
-| `GET / PUT /api/workspace/doc` | Lê ou grava documento em `context/`, `knowledge/` ou `skills/` (com proteção `409`) |
+| `GET / PUT /api/workspace/doc` | Lê (`context/`, `knowledge/`, `skills/` ou `handoffs/`) ou grava (`context/`, `knowledge/`, `skills/`) documento global com proteção `409` |
 | `GET / POST /api/workspace/sync` | Status e sincronização Git segura de `data/workspace/` (`add` → `commit` → `pull --rebase` → `push`, abortando rebase sem perda em caso de conflito `409`) |
+| `GET/POST /api/workspace/peer-sync*` | Sincronização automática bidirecional VPS ↔ Local (`peer-sync`, `peer-sync/status`, `peer-sync/manifest`, `peer-sync/file`, `peer-sync/session-meta`) |
 | `GET /api/workspace/project/docs` | Lista documentos Markdown reais do projeto (`docs/`, `README.md`, `.ai-workspace/reviews/`) classificados (`plan`, `spec`, `doc`, `review`) + status portátil (0 tokens) |
 | `GET / PUT /api/workspace/project/doc` | Lê ou grava documento Markdown do projeto com proteção `409 Conflict` (`baseHash`) e federação multi-máquina |
 | `POST /api/workspace/project/spec` | Cria especificação enxuta EGM Lite em `docs/specs/<slug>.md` (0 tokens) |
@@ -102,11 +115,12 @@ tools, subagents, subTokens, where, turns, history (Ollama), ollamaGeneration`.
 | `POST /api/workspace/project/review` | Revisão Goldfish (EGM Lite, 1 chamada contexto zero; `dryRun: true` retorna estimativa de tokens antes; salva parecer em `.ai-workspace/reviews/` e loga tokens) |
 | `POST /api/workspace/project/structure-ai` | Estruturação opcional de docs em texto corrido via IA (`dryRun: true` para ver estimativa; retorna prévia sem sobrescrever) |
 | `GET /api/workspace/usage` | Resumo e histórico de gasto de tokens do workflow EGM Lite (`data/workspace/workflow-usage.jsonl`) |
-| `GET /api/memory?project=&cwd=` | Sem filtro: lista todos os projetos e pendências de Dreaming; com projeto: lê `MEMORY.md`, `current-state.md`, `pinned.md`, `decisions.md`, `pitfalls.md`, `dream-log.md` e `episodic[]` |
-| `PUT /api/memory/file` | Edita arquivo de memória (ex.: `pinned.md`) com proteção `409` + backup |
-| `POST /api/memory/dream` | Dispara consolidação (Dreaming) manual cota-aware (`{ project, cwd?, engine?, dryRun?, force?, ignoreQuota? }`) |
-| `POST /api/memory/undo` | Restaura o backup imediatamente anterior ao último Dreaming do projeto |
-| `POST /api/memory/bridges` | Instala/atualiza pontes finas (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) preservando conteúdo existente |
+| `GET /api/memory?project=&cwd=&machine=` | Sem filtro: lista todos os projetos e pendências de Dreaming; com projeto: lê `MEMORY.md`, `current-state.md`, `pinned.md`, `decisions.md`, `pitfalls.md`, `dream-log.md`, `episodic[]` e `profile` (com encaminhamento ao peer dono e fallback `workspace-hub` offline) |
+| `PUT /api/memory/file` | Edita arquivo de memória (ex.: `pinned.md`) com proteção `409`, backup e encaminhamento `machine?` |
+| `POST /api/memory/dream` | Dispara consolidação (Dreaming) manual cota-aware (`{ project, cwd?, machine?, engine?, dryRun?, force?, ignoreQuota? }`) |
+| `POST /api/memory/refresh-state` | Atualiza `current-state.md` de forma determinística com **0 tokens / 0 chamadas de LLM** (Git + Quadro + sessões recentes) |
+| `POST /api/memory/undo` | Restaura o backup imediatamente anterior ao último Dreaming do projeto (suporta `machine?`) |
+| `POST /api/memory/bridges` | Instala/atualiza pontes finas (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) preservando conteúdo existente (suporta `machine?`) |
 
 ## Web Push nativo (VAPID, `/api/push/*`)
 

@@ -17,7 +17,7 @@ const {
   formatPublishLine,
 } = require('../core/shared-session');
 const { projectSlug } = require('../core/memory');
-const { writeAtomic } = require('../infra/workspace-paths');
+const { writeAtomic, resolveSafeContainedTarget } = require('../infra/workspace-paths');
 const { resolveProjectMemoryDir } = require('../collect/memory');
 
 const LOCK_STALE_MS = 10e3;
@@ -55,7 +55,10 @@ function createSharedSessions({ workspaceRoot, now = () => Date.now(), randomHex
     if (!raw) return { error: 'Informe o caminho da pasta do projeto (cwd).' };
     const abs = path.resolve(raw);
     try { if (!fs.statSync(abs).isDirectory()) throw new Error(); } catch { return { error: `Pasta do projeto não encontrada: ${abs}` }; }
-    return { root: abs, dir: path.join(abs, '.ai-workspace', 'sessions') };
+    const realRoot = fs.realpathSync(abs);
+    const dirCheck = resolveSafeContainedTarget(realRoot, path.join('.ai-workspace', 'sessions'));
+    if (!dirCheck.ok) return { error: dirCheck.error || 'Pasta .ai-workspace/sessions atravessa link fora do projeto.' };
+    return { root: realRoot, dir: dirCheck.target };
   }
 
   function fileOf(dir, id) {
@@ -166,6 +169,12 @@ function createSharedSessions({ workspaceRoot, now = () => Date.now(), randomHex
     } else {
       target = path.join(mem.dir, PUBLISH_FILES[kind][0]);
       header = PUBLISH_FILES[kind][1];
+    }
+    const containmentRoot = mem.mode === 'in-repo' ? r.root : workspaceRoot;
+    if (containmentRoot && fs.existsSync(containmentRoot)) {
+      const targetCheck = resolveSafeContainedTarget(containmentRoot, target);
+      if (!targetCheck.ok) return { error: targetCheck.error || 'Destino de memória atravessa link fora da raiz.' };
+      target = targetCheck.target;
     }
     const out = withFileLock(target, () => {
       let prev = '';

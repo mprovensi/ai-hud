@@ -156,6 +156,7 @@ interface Props {
   focusSessionId?: string;
   onFocusSessionConsumed?: () => void;
   onSelectedSessionChange?: (sessionId: string) => void;
+  onSessionOpened?: (session: { id: string; project?: string; cwd?: string; machine?: string }) => void;
   pendingLaunch?: PendingLaunchMeta | null;
   onPendingLaunchConsumed?: (sessionId?: string) => void;
   draftPrompt?: string;
@@ -198,6 +199,7 @@ export function LiveHudPane({
   focusSessionId,
   onFocusSessionConsumed,
   onSelectedSessionChange,
+  onSessionOpened,
   pendingLaunch = null,
   onPendingLaunchConsumed,
   draftPrompt,
@@ -245,11 +247,22 @@ export function LiveHudPane({
   const prevProjectIdRef = useRef<string | undefined>(projectId);
   const selectedIdRef = useRef<string>(selectedId);
   const selectionGenRef = useRef<number>(0);
+  const preserveOnProjectChangeRef = useRef<string>('');
+  const pendingProjectResolveRef = useRef<string>('');
 
   // Atualiza identidade/geração da seleção e limpa detail obsoleto ao trocar de sessão
   if (selectedIdRef.current !== selectedId) {
     selectedIdRef.current = selectedId;
     selectionGenRef.current += 1;
+  }
+
+  function openSessionFromList(s: SessionCard) {
+    preserveOnProjectChangeRef.current = s.id;
+    pendingProjectResolveRef.current = s.id;
+    setSelectedId(s.id);
+    if (onSessionOpened) {
+      onSessionOpened({ id: s.id, project: s.project, machine: s.machine });
+    }
   }
 
   const activeDetail = detail && detail.id === selectedId ? detail : null;
@@ -260,17 +273,38 @@ export function LiveHudPane({
     return api.getSession(targetId)
       .then((d) => {
         if (selectedIdRef.current !== targetId || selectionGenRef.current !== gen) return;
+        const resolvedId = (d && d.id) || targetId;
+        const shouldNotifyProject =
+          Boolean(pendingProjectResolveRef.current) &&
+          (pendingProjectResolveRef.current === targetId || pendingProjectResolveRef.current === resolvedId);
         if (d && d.id && d.id !== targetId) {
           // Redirecionamento transparente (outra IA assumiu) OU resolução canônica de ID (ex.: Codex UUID -> rollout-...-UUID)
           if (d.sharedSession || isCanonicalAlias(targetId, d.id)) {
+            if (preserveOnProjectChangeRef.current === targetId) {
+              preserveOnProjectChangeRef.current = d.id;
+            }
             selectedIdRef.current = d.id;
             setSelectedId(d.id);
             setDetail(d);
+            if (shouldNotifyProject) {
+              pendingProjectResolveRef.current = '';
+              if (d.cwd && onSessionOpened) {
+                preserveOnProjectChangeRef.current = d.id;
+                onSessionOpened({ id: d.id, project: d.project, cwd: d.cwd, machine: d.machine });
+              }
+            }
             return;
           }
           return;
         }
         setDetail(d);
+        if (shouldNotifyProject) {
+          pendingProjectResolveRef.current = '';
+          if (d && d.cwd && onSessionOpened) {
+            preserveOnProjectChangeRef.current = resolvedId;
+            onSessionOpened({ id: resolvedId, project: d.project, cwd: d.cwd, machine: d.machine });
+          }
+        }
       })
       .catch(() => {});
   }
@@ -333,12 +367,18 @@ export function LiveHudPane({
     if (projectId === prevProjectIdRef.current) return;
     prevProjectIdRef.current = projectId;
     if (projectId) {
-      if (!focusSessionId) {
+      const keepCurrent =
+        Boolean(focusSessionId) ||
+        (Boolean(preserveOnProjectChangeRef.current) &&
+          preserveOnProjectChangeRef.current === selectedIdRef.current);
+      preserveOnProjectChangeRef.current = '';
+      if (!keepCurrent) {
         setSelectedId('');
         setDetail(null);
       }
       setFilter(binding || projectTitle ? 'project' : 'all');
     } else {
+      preserveOnProjectChangeRef.current = '';
       setFilter('all');
     }
   }, [projectId, binding, projectTitle, focusSessionId]);
@@ -839,7 +879,7 @@ export function LiveHudPane({
             </div>
           ) : (
             visible.map((s) => (
-              <button key={s.id} className={`sess-card ${selectedId === s.id ? 'active' : ''}`} onClick={() => setSelectedId(s.id)}>
+              <button key={s.id} className={`sess-card ${selectedId === s.id ? 'active' : ''}`} onClick={() => openSessionFromList(s)}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                   <strong className="ell" style={{ flex: 1, fontSize: 13 }}>
                     {s.pinned ? '★ ' : ''}{s.alias || s.project}

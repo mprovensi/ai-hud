@@ -113,6 +113,77 @@ function readStoredWidth(key: string, fallback: number, min: number, max: number
   return fallback;
 }
 
+function normCwdForEntityMatch(p?: string): string {
+  return String(p || '').trim().replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function findEntityForSession(
+  entities: WorkspaceEntity[],
+  session: { project?: string; cwd?: string; machine?: string },
+): WorkspaceEntity | null {
+  if (!entities.length) return null;
+  const sessCwd = normCwdForEntityMatch(session.cwd);
+  const sessMachine = String(session.machine || '').trim().toLowerCase();
+  const sessProj = String(session.project || '').trim().toLowerCase();
+
+  const machineMatches = (bMachine?: string) => {
+    const bm = String(bMachine || '').trim().toLowerCase();
+    return !bm || !sessMachine || bm === sessMachine;
+  };
+  const exactMachine = (bMachine?: string) => {
+    const bm = String(bMachine || '').trim().toLowerCase();
+    return Boolean(bm && sessMachine && bm === sessMachine);
+  };
+
+  // 1. Match mais preciso: caminho completo (cwd) + máquina
+  if (sessCwd) {
+    let best: { entity: WorkspaceEntity; score: number } | null = null;
+    for (const entity of entities) {
+      for (const b of entity.projectBindings || []) {
+        if (!machineMatches(b.machine)) continue;
+        const bindCwd = normCwdForEntityMatch(b.cwd);
+        if (!bindCwd) continue;
+        if (sessCwd === bindCwd || sessCwd.startsWith(`${bindCwd}/`)) {
+          const score =
+            (exactMachine(b.machine) ? 10000 : 0) +
+            (!entity.hidden ? 1000 : 0) +
+            (sessCwd === bindCwd ? 500 : 0) +
+            bindCwd.length;
+          if (!best || score > best.score) best = { entity, score };
+        }
+      }
+    }
+    if (best) return best.entity;
+  }
+
+  if (!sessProj || sessProj === '—') return null;
+
+  // 2. Match pelo nome da pasta do binding + máquina
+  let bestFolder: { entity: WorkspaceEntity; score: number } | null = null;
+  for (const entity of entities) {
+    for (const b of entity.projectBindings || []) {
+      if (!machineMatches(b.machine)) continue;
+      const folder = String(b.cwd || '').split(/[\\/]/).filter(Boolean).pop()?.toLowerCase() || '';
+      if (folder && folder === sessProj) {
+        const score = (exactMachine(b.machine) ? 100 : 0) + (!entity.hidden ? 10 : 0);
+        if (!bestFolder || score > bestFolder.score) bestFolder = { entity, score };
+      }
+    }
+  }
+  if (bestFolder) return bestFolder.entity;
+
+  // 3. Fallback: título exato do projeto (compatível com a máquina da sessão)
+  let bestTitle: { entity: WorkspaceEntity; score: number } | null = null;
+  for (const entity of entities) {
+    if ((entity.title || '').trim().toLowerCase() !== sessProj) continue;
+    const bindings = entity.projectBindings || [];
+    if (bindings.length > 0 && !bindings.some((b) => machineMatches(b.machine))) continue;
+    const score = (bindings.some((b) => exactMachine(b.machine)) ? 100 : 0) + (!entity.hidden ? 10 : 0);
+    if (!bestTitle || score > bestTitle.score) bestTitle = { entity, score };
+  }
+  return bestTitle ? bestTitle.entity : null;
+}
+
 export function App() {
   const [ws, setWs] = useState<WorkspaceIndex | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -441,6 +512,16 @@ export function App() {
       }
     } catch {}
   }, [selection, activeSessionId]);
+
+  const handleSessionOpened = useCallback((sess: { id: string; project?: string; cwd?: string; machine?: string }) => {
+    const matched = findEntityForSession(ws?.entities || [], sess);
+    if (!matched) return;
+    if (selection?.kind === 'entity' && selection.id === matched.id) return;
+    setSelection({ kind: 'entity', id: matched.id });
+    setEntityTab('step');
+    setStepIdx(0);
+    setExpandedGroups((prev) => ({ ...prev, [matched.group || '__ungrouped']: true }));
+  }, [ws, selection]);
 
   const copyWorkspaceLink = useCallback(async (projId?: string, sessId?: string) => {
     const params = new URLSearchParams();
@@ -1469,6 +1550,7 @@ export function App() {
           focusSessionId={focusSessionId}
           onFocusSessionConsumed={consumeFocusSession}
           onSelectedSessionChange={setActiveSessionId}
+          onSessionOpened={handleSessionOpened}
           pendingLaunch={pendingLaunch}
           onPendingLaunchConsumed={consumePendingLaunch}
           draftPrompt={draftPrompt}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link2, Moon, Pin, RotateCcw, Save, Zap } from 'lucide-react';
@@ -31,32 +31,40 @@ export function MemoryPanel({ project, cwd, machine, onNotify }: Props) {
   const [dreaming, setDreaming] = useState(false);
   const [refreshingState, setRefreshingState] = useState(false);
   const [saving, setSaving] = useState(false);
+  const reqSeqRef = useRef(0);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
-  async function load() {
+  async function load(targetTab?: string) {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setLoadError('');
     try {
       const data = await api.getMemory(project, cwd, machine);
+      if (seq !== reqSeqRef.current) return;
+      const activeTab = targetTab || tabRef.current;
       setMem(data);
-      setDraft(data.files[tab] || '');
+      setDraft(data.files[activeTab] || '');
     } catch (e) {
+      if (seq !== reqSeqRef.current) return;
       const msg = (e as Error).message || 'Não foi possível carregar a memória compartilhada.';
       setLoadError(msg);
       onNotify(msg, true);
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     setEditing(false);
     setMem(null);
+    setDraft('');
     load();
   }, [project, cwd, machine]);
 
   useEffect(() => {
-    if (mem) setDraft(mem.files[tab] || '');
-  }, [tab]);
+    if (mem && !editing) setDraft(mem.files[tab] || '');
+  }, [mem, tab, editing]);
 
   async function handleSave() {
     if (!mem || tab === 'dream-log.md') return;
@@ -107,8 +115,9 @@ export function MemoryPanel({ project, cwd, machine, onNotify }: Props) {
       await api.refreshMemoryState({ project, cwd, machine, mode: mem?.mode });
       onNotify('Estado atual (current-state.md) atualizado sem gastar tokens (0-LLM).');
       setTab('current-state.md');
+      tabRef.current = 'current-state.md';
       setEditing(false);
-      await load();
+      await load('current-state.md');
     } catch (e) {
       onNotify((e as Error).message, true);
     } finally {
@@ -211,7 +220,7 @@ export function MemoryPanel({ project, cwd, machine, onNotify }: Props) {
                 </button>
               </>
             ) : (
-              <button className="btn btn-sm" onClick={() => setEditing(true)}>Editar {tab}</button>
+              <button className="btn btn-sm" onClick={() => { setDraft(mem.files[tab] || ''); setEditing(true); }}>Editar {tab}</button>
             )}
           </div>
         )}

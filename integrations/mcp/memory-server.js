@@ -4,7 +4,7 @@
 //
 // Ferramentas expostas:
 // - memory_search(query, project?, limit?): busca textual em MEMORY.md, decisions.md, pitfalls.md,
-//   pinned.md, episodic/*.md e docs do AI Workspace.
+//   pinned.md, sessions/*.md e docs do AI Workspace.
 // - memory_read(project, file?): lê um arquivo específico da memória do projeto.
 // - workspace_list(): lista projetos/entidades do Workspace e projetos com memória compartilhada.
 // - board_read(cwd, status?): lê visão compacta de <cwd>/.ai-workspace/board.card.json (baixo custo de tokens).
@@ -16,6 +16,10 @@
 const fs = require('fs');
 const path = require('path');
 const { createSharedSessions } = require('../../src/actions/shared-sessions');
+const { projectSlug } = require('../../src/core/memory');
+const { redactSecrets } = require('../../src/core/redact');
+const { isSecretPath } = require('../../src/core/path-guard');
+const { resolveSafeContainedTarget, writeAtomicWithBackup } = require('../../src/infra/workspace-paths');
 
 function resolveWorkspaceRoot() {
   if (process.env.AI_WORKSPACE_ROOT) return path.resolve(process.env.AI_WORKSPACE_ROOT);
@@ -61,6 +65,36 @@ function normalizeFileTokens(filePath) {
   return out;
 }
 
+function discoverInRepoMemoryDirs(wsRoot) {
+  const out = [];
+  const seen = new Set();
+  try {
+    const idx = JSON.parse(fs.readFileSync(path.join(wsRoot, 'workspace.json'), 'utf8'));
+    for (const e of (idx && idx.entities) || []) {
+      const entSlugs = new Set([projectSlug(e.id), projectSlug(e.title)]);
+      for (const b of (e && e.projectBindings) || []) {
+        const cwd = String((b && b.cwd) || '').trim();
+        if (!cwd || !fs.existsSync(cwd)) continue;
+        const memDir = path.join(cwd, '.ai-memory');
+        if (!fs.existsSync(memDir) || !fs.statSync(memDir).isDirectory()) continue;
+        const chk = resolveSafeContainedTarget(cwd, memDir);
+        if (!chk.ok) continue;
+        const key = chk.target.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const slugs = new Set([...entSlugs, projectSlug(cwd)]);
+        out.push({
+          slug: projectSlug(e.id || e.title || cwd),
+          slugs,
+          root: cwd,
+          dir: chk.target,
+        });
+      }
+    }
+  } catch {}
+  return out;
+}
+
 function searchMemory(wsRoot, { query = '', project = '', filePath = '', limit = 10 } = {}) {
   const terms = String(query || '').toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
   const fileTokens = normalizeFileTokens(filePath);
@@ -71,31 +105,47 @@ function searchMemory(wsRoot, { query = '', project = '', filePath = '', limit =
 
   const roots = [];
   const memRoot = path.join(wsRoot, 'memory');
+  const inRepoDirs = discoverInRepoMemoryDirs(wsRoot);
   if (project) {
-    const slug = String(project).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '');
+    const slug = projectSlug(project);
     const projDir = path.join(memRoot, slug);
-    if (isWithin(memRoot, projDir) && fs.existsSync(projDir)) roots.push(projDir);
+    if (isWithin(memRoot, projDir) && fs.existsSync(projDir)) {
+      roots.push({ dir: projDir, containmentRoot: wsRoot, prefix: '' });
+    }
+    for (const repo of inRepoDirs) {
+      if (repo.slugs.has(slug)) {
+        roots.push({ dir: repo.dir, containmentRoot: repo.root, prefix: `in-repo/${repo.slug}/` });
+      }
+    }
   } else {
-    if (fs.existsSync(memRoot)) roots.push(memRoot);
+    if (fs.existsSync(memRoot)) roots.push({ dir: memRoot, containmentRoot: wsRoot, prefix: '' });
     for (const sub of ['context', 'knowledge', 'entities']) {
       const p = path.join(wsRoot, sub);
-      if (fs.existsSync(p)) roots.push(p);
+      if (fs.existsSync(p)) roots.push({ dir: p, containmentRoot: wsRoot, prefix: '' });
+    }
+    for (const repo of inRepoDirs) {
+      roots.push({ dir: repo.dir, containmentRoot: repo.root, prefix: `in-repo/${repo.slug}/` });
     }
   }
 
   const hits = [];
-  for (const dir of roots) {
-    for (const file of walkMarkdownFiles(dir)) {
+  for (const entry of roots) {
+    for (const file of walkMarkdownFiles(entry.dir)) {
+      if (isSecretPath(file)) continue;
+      const safe = resolveSafeContainedTarget(entry.containmentRoot, file);
+      if (!safe.ok) continue;
       let text = '';
       try {
-        const st = fs.statSync(file);
-        if (st.size > 512 * 1024) continue;
-        text = fs.readFileSync(file, 'utf8');
+        const st = fs.statSync(safe.target);
+        if (!st.isFile() || st.size > 512 * 1024) continue;
+        text = redactSecrets(fs.readFileSync(safe.target, 'utf8')).text;
       } catch { continue; }
       const lines = text.split(/\r?\n/);
       const lower = text.toLowerCase().replace(/\\/g, '/');
-      const relFile = path.relative(wsRoot, file).replace(/\\/g, '/');
-      const baseName = path.basename(file).toLowerCase();
+      const relFile = entry.prefix
+        ? `${entry.prefix}${path.relative(entry.dir, safe.target).replace(/\\/g, '/')}`
+        : path.relative(wsRoot, safe.target).replace(/\\/g, '/');
+      const baseName = path.basename(safe.target).toLowerCase();
 
       let fileScore = 0;
       if (fileTokens.length) {
@@ -148,10 +198,11 @@ function readMemoryFile(wsRoot, { project = '', file = 'MEMORY.md' } = {}) {
   const rawFile = String(file || 'MEMORY.md').trim().replace(/\\/g, '/').replace(/^\/+/, '');
   if (rawProj === '_profile' || rawProj === 'profile' || rawFile.toLowerCase() === 'profile.md' || rawFile.toLowerCase() === 'context/profile.md') {
     const profTarget = path.resolve(wsRoot, 'context', 'profile.md');
-    if (!isWithin(wsRoot, profTarget) || !fs.existsSync(profTarget) || !fs.statSync(profTarget).isFile()) {
+    const safeProf = resolveSafeContainedTarget(wsRoot, profTarget);
+    if (!safeProf.ok || !fs.existsSync(safeProf.target) || !fs.statSync(safeProf.target).isFile()) {
       return { project: '_profile', file: 'context/profile.md', exists: false, content: '', note: 'Perfil pessoal ainda não configurado em context/profile.md.' };
     }
-    const raw = fs.readFileSync(profTarget, 'utf8').replace(/\r\n/g, '\n');
+    const raw = redactSecrets(fs.readFileSync(safeProf.target, 'utf8')).text.replace(/\r\n/g, '\n');
     const lines = raw.trimEnd().split('\n');
     const capped = lines.length > 50 ? `${lines.slice(0, 49).join('\n')}\n*(perfil resumido ao limite de 50 linhas)*\n` : raw;
     return {
@@ -163,17 +214,31 @@ function readMemoryFile(wsRoot, { project = '', file = 'MEMORY.md' } = {}) {
       truncated: lines.length > 50,
     };
   }
-  const slug = rawProj.replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '');
-  if (!slug) return { error: 'Informe o slug do projeto (ou "_profile" para ler o perfil pessoal global).' };
+  const slug = projectSlug(rawProj);
+  if (!rawProj || !slug) return { error: 'Informe o slug do projeto (ou "_profile" para ler o perfil pessoal global).' };
   const rel = rawFile || 'MEMORY.md';
-  const projDir = path.join(wsRoot, 'memory', slug);
-  const target = path.resolve(projDir, rel);
-  if (!isWithin(projDir, target)) return { error: 'Caminho fora da pasta de memória do projeto.' };
-  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
-    return { error: `Arquivo não encontrado: memory/${slug}/${rel}` };
+  if (isSecretPath(rel)) return { error: 'Arquivo sensível bloqueado pela política de segurança.' };
+
+  // Procura primeiro na memória in-repo (<cwd>/.ai-memory/) registrada em workspace.json e depois em workspace-hub (memory/<slug>/)
+  const candidates = [];
+  for (const repo of discoverInRepoMemoryDirs(wsRoot)) {
+    if (repo.slugs.has(slug)) {
+      candidates.push({ baseDir: repo.dir, containmentRoot: repo.root, mode: 'in-repo' });
+    }
   }
-  const content = fs.readFileSync(target, 'utf8');
-  return { project: slug, file: rel, content: content.slice(0, 40000), truncated: content.length > 40000 };
+  candidates.push({ baseDir: path.join(wsRoot, 'memory', slug), containmentRoot: wsRoot, mode: 'workspace-hub' });
+
+  for (const cand of candidates) {
+    const target = path.resolve(cand.baseDir, rel);
+    if (!isWithin(cand.baseDir, target)) return { error: 'Caminho fora da pasta de memória do projeto.' };
+    const safe = resolveSafeContainedTarget(cand.containmentRoot, target);
+    if (!safe.ok) return { error: safe.error || 'Caminho atravessa link fora da pasta autorizada.' };
+    if (fs.existsSync(safe.target) && fs.statSync(safe.target).isFile()) {
+      const content = redactSecrets(fs.readFileSync(safe.target, 'utf8')).text;
+      return { project: slug, file: rel, mode: cand.mode, content: content.slice(0, 40000), truncated: content.length > 40000 };
+    }
+  }
+  return { error: `Arquivo não encontrado: memory/${slug}/${rel}` };
 }
 
 function listWorkspace(wsRoot) {
@@ -182,13 +247,14 @@ function listWorkspace(wsRoot) {
     const idx = JSON.parse(fs.readFileSync(path.join(wsRoot, 'workspace.json'), 'utf8'));
     entities = (idx.entities || []).map((e) => ({ id: e.id, title: e.title, pinned: !!e.pinned, bindings: e.projectBindings || [] }));
   } catch {}
-  let memoryProjects = [];
+  const memSet = new Set();
   try {
-    memoryProjects = fs.readdirSync(path.join(wsRoot, 'memory'), { withFileTypes: true })
-      .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
-      .map((e) => e.name);
+    for (const e of fs.readdirSync(path.join(wsRoot, 'memory'), { withFileTypes: true })) {
+      if (e.isDirectory() && !e.name.startsWith('.')) memSet.add(e.name);
+    }
   } catch {}
-  return { workspaceRoot: wsRoot, entities, memoryProjects };
+  for (const repo of discoverInRepoMemoryDirs(wsRoot)) memSet.add(repo.slug);
+  return { workspaceRoot: wsRoot, entities, memoryProjects: [...memSet].sort() };
 }
 
 const VALID_BOARD_STATUSES = new Set(['idea', 'spec', 'in-progress', 'review', 'done']);
@@ -200,29 +266,33 @@ function resolveBoardFile(cwd) {
   if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
     return { error: `Pasta do projeto não encontrada: ${abs}` };
   }
-  return { root: abs, boardFile: path.join(abs, '.ai-workspace', 'board.card.json') };
+  const boardFile = path.join(abs, '.ai-workspace', 'board.card.json');
+  const safe = resolveSafeContainedTarget(abs, boardFile);
+  if (!safe.ok) return { error: safe.error || 'board.card.json atravessa link fora do projeto.' };
+  return { root: abs, boardFile: safe.target };
 }
 
 function backupAndWriteBoard(projectRoot, boardFile, obj) {
   const backupDir = path.join(projectRoot, '.ai-workspace', 'backups', 'cards');
-  fs.mkdirSync(backupDir, { recursive: true });
-  if (fs.existsSync(boardFile)) {
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    try { fs.copyFileSync(boardFile, path.join(backupDir, `${stamp}_board.card.json.bak`)); } catch {}
-  }
-  const tmp = `${boardFile}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, boardFile);
+  writeAtomicWithBackup({
+    filePath: boardFile,
+    content: JSON.stringify(obj, null, 2) + '\n',
+    backupDir,
+    tag: 'board.card.json',
+    rootDir: projectRoot,
+  });
 }
 
 function syncMarkdownCheckboxStandalone(projectRoot, docRef, title, done) {
   try {
     const parts = String(docRef || '').split('#');
     const rel = (parts[0] || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!rel) return false;
+    if (!rel || !/\.(md|txt)$/i.test(rel) || isSecretPath(rel)) return false;
     const target = path.resolve(projectRoot, rel);
-    if (!isWithin(projectRoot, target) || !fs.existsSync(target)) return false;
-    const raw = fs.readFileSync(target, 'utf8');
+    if (!isWithin(projectRoot, target)) return false;
+    const safe = resolveSafeContainedTarget(projectRoot, target);
+    if (!safe.ok || !fs.existsSync(safe.target) || !fs.statSync(safe.target).isFile()) return false;
+    const raw = fs.readFileSync(safe.target, 'utf8');
     const eol = raw.includes('\r\n') ? '\r\n' : '\n';
     const lines = raw.split(/\r?\n/);
     const lineMatch = /^L(\d+)$/i.exec((parts[1] || '').trim());
@@ -244,7 +314,13 @@ function syncMarkdownCheckboxStandalone(projectRoot, docRef, title, done) {
     const mark = done ? 'x' : ' ';
     if (m[2].toLowerCase() === mark) return false;
     lines[hit] = `${m[1]}${mark}${m[3]}${m[4]}`;
-    fs.writeFileSync(target, lines.join(eol), 'utf8');
+    writeAtomicWithBackup({
+      filePath: safe.target,
+      content: lines.join(eol),
+      backupDir: path.join(projectRoot, '.ai-workspace', 'backups', 'docs'),
+      tag: path.basename(safe.target),
+      rootDir: projectRoot,
+    });
     return true;
   } catch { return false; }
 }
@@ -380,6 +456,13 @@ function addBoardItem({ cwd = '', title = '', body = '', status = 'idea', phase 
   let n = 2;
   while (used.has(id)) id = `ai-${slug}-${n++}`;
 
+  let cleanDocRef = '';
+  if (docRef !== undefined && docRef !== null && String(docRef).trim() !== '') {
+    const checked = validateMcpDocRef(docRef);
+    if (!checked.ok) return { error: checked.error };
+    cleanDocRef = checked.value;
+  }
+
   const item = {
     id,
     title: cleanTitle.slice(0, 200),
@@ -387,17 +470,21 @@ function addBoardItem({ cwd = '', title = '', body = '', status = 'idea', phase 
     status: cleanStatus,
     updatedAt: Date.now(),
     ...(phase ? { phase: String(phase).slice(0, 120) } : {}),
-    ...(docRef ? { docRef: String(docRef).replace(/\\/g, '/').replace(/^\/+/, '').slice(0, 400) } : {}),
+    ...(cleanDocRef ? { docRef: cleanDocRef } : {}),
   };
   items.push(item);
-  backupAndWriteBoard(r.root, r.boardFile, { ...board, items });
+  try {
+    backupAndWriteBoard(r.root, r.boardFile, { ...board, items });
+  } catch (e) {
+    return { error: (e && e.message) || 'Falha ao salvar board.card.json com backup.' };
+  }
   return { ok: true, item };
 }
 
 const TOOLS = [
   {
     name: 'memory_search',
-    description: 'Busca na memória compartilhada cross-IA (MEMORY.md, pinned.md, decisions.md, pitfalls.md, episodic/) e nos documentos do AI Workspace. Aceita busca textual (`query`) e/ou filtro por arquivo tocado (`filePath`).',
+    description: 'Busca na memória compartilhada cross-IA (MEMORY.md, pinned.md, decisions.md, pitfalls.md, sessions/) e nos documentos do AI Workspace. Aceita busca textual (`query`) e/ou filtro por arquivo tocado (`filePath`).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -410,7 +497,7 @@ const TOOLS = [
   },
   {
     name: 'memory_read',
-    description: 'Lê um arquivo de memória de um projeto (ex.: MEMORY.md, pinned.md, decisions.md, pitfalls.md, current-state.md ou episodic/<arquivo>.md). Use project="_profile" para ler o perfil pessoal global (context/profile.md).',
+    description: 'Lê um arquivo de memória de um projeto (ex.: MEMORY.md, pinned.md, decisions.md, pitfalls.md, current-state.md ou sessions/<arquivo>.md). Use project="_profile" para ler o perfil pessoal global (context/profile.md).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -631,35 +718,62 @@ function handleRpc(msg, wsRoot) {
   return { jsonrpc: '2.0', id, error: { code: -32601, message: `Método não suportado: ${method}` } };
 }
 
+function extractStdioFrames(rawBuf) {
+  let buf = Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(String(rawBuf || ''), 'utf8');
+  const frames = [];
+  const headerSep = Buffer.from('\r\n\r\n', 'ascii');
+  while (buf.length > 0) {
+    // Pula espaços/quebras de linha soltos entre mensagens
+    if (buf[0] === 0x0d || buf[0] === 0x0a) {
+      buf = buf.subarray(1);
+      continue;
+    }
+    const prefix = buf.subarray(0, Math.min(buf.length, 16)).toString('ascii');
+    if (/^Content-Length:/i.test(prefix)) {
+      const sep = buf.indexOf(headerSep);
+      if (sep < 0) break;
+      const head = buf.subarray(0, sep).toString('ascii');
+      const m = /Content-Length:\s*(\d+)/i.exec(head);
+      const len = m ? Number(m[1]) : 0;
+      const bodyStart = sep + 4;
+      if (buf.length < bodyStart + len) break;
+      frames.push(buf.subarray(bodyStart, bodyStart + len).toString('utf8'));
+      buf = buf.subarray(bodyStart + len);
+    } else {
+      const nl = buf.indexOf(0x0a);
+      if (nl < 0) break;
+      const line = buf.subarray(0, nl).toString('utf8').trim();
+      buf = buf.subarray(nl + 1);
+      if (line) frames.push(line);
+    }
+  }
+  return { frames, rest: buf };
+}
+
 function startStdio(wsRoot = resolveWorkspaceRoot()) {
-  let buf = '';
-  process.stdin.setEncoding('utf8');
+  let buf = Buffer.alloc(0);
   const writeMsg = (obj) => {
     if (!obj) return;
     process.stdout.write(`${JSON.stringify(obj)}\n`);
   };
 
   process.stdin.on('data', (chunk) => {
-    buf += chunk;
-    while (buf.length) {
-      // Suporta framing Content-Length (LSP/MCP) e NDJSON (uma mensagem por linha)
-      if (/^Content-Length:/i.test(buf)) {
-        const sep = buf.indexOf('\r\n\r\n');
-        if (sep < 0) break;
-        const m = /Content-Length:\s*(\d+)/i.exec(buf.slice(0, sep));
-        const len = m ? Number(m[1]) : 0;
-        const bodyStart = sep + 4;
-        if (Buffer.byteLength(buf.slice(bodyStart), 'utf8') < len) break;
-        const body = buf.slice(bodyStart, bodyStart + len);
-        buf = buf.slice(bodyStart + len);
-        try { writeMsg(handleRpc(JSON.parse(body), wsRoot)); } catch {}
-      } else {
-        const nl = buf.indexOf('\n');
-        if (nl < 0) break;
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        if (!line) continue;
-        try { writeMsg(handleRpc(JSON.parse(line), wsRoot)); } catch {}
+    const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+    buf = Buffer.concat([buf, part]);
+    const parsed = extractStdioFrames(buf);
+    buf = parsed.rest;
+    for (const raw of parsed.frames) {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        writeMsg({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON inválido na requisição MCP.' } });
+        continue;
+      }
+      try {
+        writeMsg(handleRpc(msg, wsRoot));
+      } catch (e) {
+        writeMsg({ jsonrpc: '2.0', id: msg && msg.id !== undefined ? msg.id : null, error: { code: -32603, message: (e && e.message) || 'Erro interno no servidor MCP.' } });
       }
     }
   });
@@ -667,4 +781,4 @@ function startStdio(wsRoot = resolveWorkspaceRoot()) {
 
 if (require.main === module) startStdio();
 
-module.exports = { searchMemory, readMemoryFile, listWorkspace, readBoardCompact, updateBoardStatus, addBoardItem, handleRpc, resolveWorkspaceRoot };
+module.exports = { searchMemory, readMemoryFile, listWorkspace, readBoardCompact, updateBoardStatus, addBoardItem, handleRpc, resolveWorkspaceRoot, extractStdioFrames };

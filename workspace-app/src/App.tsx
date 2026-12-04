@@ -513,14 +513,15 @@ export function App() {
     } catch {}
   }, [selection, activeSessionId]);
 
-  const handleSessionOpened = useCallback((sess: { id: string; project?: string; cwd?: string; machine?: string }) => {
+  const handleSessionOpened = useCallback((sess: { id: string; project?: string; cwd?: string; machine?: string }): boolean => {
     const matched = findEntityForSession(ws?.entities || [], sess);
-    if (!matched) return;
-    if (selection?.kind === 'entity' && selection.id === matched.id) return;
+    if (!matched) return false;
+    if (selection?.kind === 'entity' && selection.id === matched.id) return false;
     setSelection({ kind: 'entity', id: matched.id });
     setEntityTab('step');
     setStepIdx(0);
     setExpandedGroups((prev) => ({ ...prev, [matched.group || '__ungrouped']: true }));
+    return true;
   }, [ws, selection]);
 
   const copyWorkspaceLink = useCallback(async (projId?: string, sessId?: string) => {

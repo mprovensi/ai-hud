@@ -285,6 +285,11 @@
       return;
     }
 
+    function wsSafeColor(c, fb) {
+      var s = String(c || '').replace(/^\s+|\s+$/g, '');
+      return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : fb;
+    }
+
     var cols = (doc.columns && doc.columns.length) ? doc.columns : WS_BOARD_COLS;
     var colColor = {};
     for (i = 0; i < WS_BOARD_COLS.length; i++) colColor[WS_BOARD_COLS[i].id] = WS_BOARD_COLS[i].color;
@@ -292,7 +297,7 @@
     var buckets = {}, colOrder = [];
     for (i = 0; i < cols.length; i++) {
       var cid = cols[i].id;
-      buckets[cid] = { id: cid, title: cols[i].title || cid, color: cols[i].color || colColor[cid] || '#7b8498', list: [] };
+      buckets[cid] = { id: cid, title: cols[i].title || cid, color: wsSafeColor(cols[i].color, colColor[cid] || '#7b8498'), list: [] };
       colOrder.push(cid);
     }
     for (i = 0; i < items.length; i++) {
@@ -310,7 +315,7 @@
       var b = buckets[colOrder[i]];
       if (!b.list.length) continue;
       html += '<button type="button" class="ws-st-pill' + (filter === b.id ? ' on' : '') + '" data-st="' + esc(b.id) + '">' +
-        '<span class="ws-st-dot" style="background:' + b.color + '"></span>' +
+        '<span class="ws-st-dot" style="background:' + esc(b.color) + '"></span>' +
         esc(b.title) + ' <span class="ws-st-n">' + b.list.length + '</span></button>';
     }
     html += '</div>';
@@ -321,7 +326,7 @@
       if (filter !== 'all' && filter !== col.id) continue;
       html += '<div class="panel ws-stage-panel">' +
         '<div class="row ws-stage-head">' +
-          '<span class="ws-st-dot" style="background:' + col.color + '"></span>' +
+          '<span class="ws-st-dot" style="background:' + esc(col.color) + '"></span>' +
           '<h2 class="grow">' + esc(col.title) + '</h2>' +
           '<span class="ws-count">' + col.list.length + '</span>' +
         '</div>';
@@ -341,10 +346,11 @@
   }
 
   function renderWsCardItem(entId, it, accentColor) {
+    var safeAccent = /^#[0-9a-fA-F]{3,8}$/.test(String(accentColor || '')) ? String(accentColor) : '#5fb8a4';
     var prio = wsPriorityLabel(it.priority);
     var bodyRaw = String(it.summary || it.body || it.notes || '').replace(/^\s+|\s+$/g, '');
     var isLong = bodyRaw.length > 260;
-    var h = '<div class="ws-card' + (isLong ? ' ws-card-long' : '') + '" style="border-left-color:' + (accentColor || '#5fb8a4') + '">' +
+    var h = '<div class="ws-card' + (isLong ? ' ws-card-long' : '') + '" style="border-left-color:' + esc(safeAccent) + '">' +
       '<div class="row ws-card-top">' +
         '<div class="ws-card-title grow">' + esc(it.title || 'Sem título') + '</div>' +
         (prio ? '<span class="ws-prio ' + prio.cls + '">' + esc(prio.text) + '</span>' : '') +

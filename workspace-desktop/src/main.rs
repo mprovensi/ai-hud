@@ -55,6 +55,7 @@ struct DesktopInfo {
     desktop: bool,
     platform: String,
     local_machine: String,
+    hostname: String,
     shortcut: Option<String>,
 }
 
@@ -410,20 +411,27 @@ fn switch_workspace_window(app: &AppHandle, target: &TargetUrls, focus: bool) {
 }
 
 fn open_in_browser(url: &str) {
+    let Ok(parsed) = Url::parse(url) else {
+        return;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return;
+    }
+    let clean_url = parsed.as_str();
     #[cfg(target_os = "windows")]
     {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "start", "", url]);
+        let mut cmd = Command::new("rundll32.exe");
+        cmd.args(["url.dll,FileProtocolHandler", clean_url]);
         cmd.creation_flags(CREATE_NO_WINDOW);
         let _ = cmd.spawn();
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("open").arg(url).spawn();
+        let _ = Command::new("open").arg(clean_url).spawn();
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = Command::new("xdg-open").arg(url).spawn();
+        let _ = Command::new("xdg-open").arg(clean_url).spawn();
     }
 }
 
@@ -744,10 +752,16 @@ fn desktop_info(
         .lock()
         .ok()
         .and_then(|g| g.clone());
+    let hostname = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     Ok(DesktopInfo {
         desktop: true,
         platform: std::env::consts::OS.to_string(),
         local_machine: state.local_machine.clone(),
+        hostname,
         shortcut,
     })
 }

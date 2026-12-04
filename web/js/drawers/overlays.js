@@ -118,7 +118,24 @@
           setTimeout(loadDetail, 1200);
           return;
         }
-        return setOverlay(head('Sessão') + '<p class="empty">' + esc(err.message) + '</p>');
+        // Preserva rascunho em digitação ou sessão já exibida em falhas transitórias / 502 do poll
+        if (typing() || detailCache[id]) {
+          flash(err.message || 'Falha ao atualizar sessão.', false);
+          return;
+        }
+        setConvoFit(false);
+        var card = null, all = (snap && snap.active ? snap.active : []).concat(snap && snap.recent ? snap.recent : []);
+        for (var ci = 0; ci < all.length; ci++) { if (all[ci] && all[ci].id === id) { card = all[ci]; break; } }
+        var errHtml = head(card ? (card.alias || card.project || 'Sessão') : 'Sessão') + '<div class="panel">';
+        if (card) {
+          errHtml += '<div class="muted" style="font-size:.82em;margin-bottom:8px">' + esc(card.tool || '') + (card.machine ? ' · ' + esc(card.machine) : '') + '</div>';
+          if (card.lastReply) errHtml += '<div class="quote" style="margin-bottom:10px">' + esc(card.lastReply) + '</div>';
+        }
+        errHtml += '<p class="empty" style="margin-bottom:10px">' + esc(err.message || 'Não foi possível carregar a sessão.') + '</p>' +
+          '<button type="button" class="pcaction" id="retryDetailBtn">↻ Tentar novamente</button></div>';
+        setOverlay(errHtml);
+        if ($('retryDetailBtn')) $('retryDetailBtn').onclick = function () { loadDetail(); };
+        return;
       }
       if (typeof pendingNewId !== 'undefined' && id === pendingNewId) { pendingNewId = ''; pendingNewMeta = null; }
       // Se abriu por UUID curto (ex.: Codex recém-criado), alinha a URL e o cache ao id completo do cartão

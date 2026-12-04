@@ -261,11 +261,11 @@
       if (chosenTool && chosenTool !== curNorm) {
         stopMic();
         replyAiOpen = false;
-        delete replyAiChoice[d.id];
         var btn = $('sendReply'), beforeIds = snapshotKnownIds();
         if (btn) btn.disabled = true;
         request('POST', '/api/handoff', function (err, r) {
           if (err) { syncReplySendState(); return alert('Troca de IA falhou: ' + err.message); }
+          delete replyAiChoice[d.id];
           if ($('replyText')) { $('replyText').value = ''; $('replyText').blur(); }
           syncReplySendState();
           poll();

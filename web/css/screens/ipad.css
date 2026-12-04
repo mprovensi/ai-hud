@@ -91,7 +91,7 @@
   #overlay .schips { margin-bottom: 6px; }
   #overlay .schip { font-size: .74em; padding: .22em .68em; min-height: 36px; }
   #overlay .rform textarea { font-size: .84em; padding: 6px 9px; line-height: 1.3; }
-  #overlay .send, #overlay .mic { font-size: .84em; padding: .4em .85em; }
+  #overlay .send, #overlay .mic { width: 38px; height: 38px; padding: 0; }
   body.read-large #overlay .rform textarea, body.read-larger #overlay .rform textarea,
   body.read-large #overlay .qother, body.read-larger #overlay .qother { font-size: 1em; }
 }

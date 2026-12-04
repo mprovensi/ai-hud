@@ -5,6 +5,7 @@ export interface DesktopInfo {
   desktop: boolean;
   platform: string;
   localMachine: string;
+  hostname?: string;
   shortcut: string | null;
 }
 
@@ -38,18 +39,33 @@ export function getDesktopInfo(): Promise<DesktopInfo | null> {
   if (!invoke) return Promise.resolve(null);
   if (!cachedInfoPromise) {
     cachedInfoPromise = invoke<DesktopInfo>('desktop_info')
-      .then((info) => (info && info.desktop ? info : null))
-      .catch(() => null);
+      .then((info) => {
+        if (info && info.desktop) return info;
+        cachedInfoPromise = null;
+        return null;
+      })
+      .catch(() => {
+        // Não fixa cache negativo permanente em falhas transitórias de IPC
+        cachedInfoPromise = null;
+        return null;
+      });
   }
   return cachedInfoPromise;
+}
+
+function isLoopbackLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = (window.location.hostname || '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
 }
 
 export function isLocalDesktopMachine(info: DesktopInfo | null, machine?: string): boolean {
   if (!info?.desktop) return false;
   const m = String(machine || '').trim().toLowerCase();
-  if (!m) return true;
+  if (!m) return isLoopbackLocation();
   const local = String(info.localMachine || '').trim().toLowerCase();
-  return !!local && m === local;
+  const host = String(info.hostname || '').trim().toLowerCase();
+  return (!!local && m === local) || (!!host && m === host);
 }
 
 export async function pickFolderNative(initialDir?: string): Promise<{ ok: boolean; path: string; canceled: boolean } | null> {

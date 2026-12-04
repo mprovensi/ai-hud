@@ -158,7 +158,7 @@ interface Props {
   focusSessionId?: string;
   onFocusSessionConsumed?: () => void;
   onSelectedSessionChange?: (sessionId: string) => void;
-  onSessionOpened?: (session: { id: string; project?: string; cwd?: string; machine?: string }) => void;
+  onSessionOpened?: (session: { id: string; project?: string; cwd?: string; machine?: string }) => boolean | void;
   pendingLaunch?: PendingLaunchMeta | null;
   onPendingLaunchConsumed?: (sessionId?: string) => void;
   draftPrompt?: string;
@@ -261,12 +261,10 @@ export function LiveHudPane({
   }
 
   function openSessionFromList(s: SessionCard) {
-    preserveOnProjectChangeRef.current = s.id;
     pendingProjectResolveRef.current = s.id;
     setSelectedId(s.id);
-    if (onSessionOpened) {
-      onSessionOpened({ id: s.id, project: s.project, machine: s.machine });
-    }
+    const switchedProject = Boolean(onSessionOpened && onSessionOpened({ id: s.id, project: s.project, machine: s.machine }));
+    preserveOnProjectChangeRef.current = switchedProject ? s.id : '';
   }
 
   const activeDetail = detail && detail.id === selectedId ? detail : null;
@@ -294,8 +292,8 @@ export function LiveHudPane({
             if (shouldNotifyProject) {
               pendingProjectResolveRef.current = '';
               if (d.cwd && onSessionOpened) {
-                preserveOnProjectChangeRef.current = d.id;
-                onSessionOpened({ id: d.id, project: d.project, cwd: d.cwd, machine: d.machine });
+                const switched = Boolean(onSessionOpened({ id: d.id, project: d.project, cwd: d.cwd, machine: d.machine }));
+                if (switched) preserveOnProjectChangeRef.current = d.id;
               }
             }
             return;
@@ -306,8 +304,8 @@ export function LiveHudPane({
         if (shouldNotifyProject) {
           pendingProjectResolveRef.current = '';
           if (d && d.cwd && onSessionOpened) {
-            preserveOnProjectChangeRef.current = resolvedId;
-            onSessionOpened({ id: resolvedId, project: d.project, cwd: d.cwd, machine: d.machine });
+            const switched = Boolean(onSessionOpened({ id: resolvedId, project: d.project, cwd: d.cwd, machine: d.machine }));
+            if (switched) preserveOnProjectChangeRef.current = resolvedId;
           }
         }
       })
@@ -442,7 +440,7 @@ export function LiveHudPane({
     if (onSelectedSessionChange) onSelectedSessionChange(selectedId);
   }, [selectedId, onSelectedSessionChange]);
 
-  // Carrega detalhes da sessão selecionada e acompanha atualizações do snapshot
+  // Carrega detalhes quando o usuário seleciona outra sessão (reseta erro e volta scroll ao fim)
   useEffect(() => {
     if (!selectedId) {
       setDetail(null);
@@ -455,7 +453,13 @@ export function LiveHudPane({
     stickBottomRef.current = true;
     const gen = selectionGenRef.current;
     fetchSessionDetail(selectedId, gen);
-  }, [selectedId, snapshot?.version]);
+  }, [selectedId]);
+
+  // Acompanha atualizações do snapshot para a sessão aberta sem resetar erro nem sequestrar o scroll
+  useEffect(() => {
+    if (!selectedId || detailError || !snapshot?.version) return;
+    fetchSessionDetail(selectedId, selectionGenRef.current);
+  }, [snapshot?.version]);
 
   // Se a sessão recém-criada ainda não gravou o .jsonl na primeira tentativa (404), reconsulta automaticamente até aparecer
   useEffect(() => {

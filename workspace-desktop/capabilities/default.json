@@ -1,18 +1,16 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "identifier": "default",
-  "description": "Permissões básicas de janelas, estado e atalhos nativos para o AI Workspace desktop",
+  "description": "Permissões mínimas de comandos nativos para o AI Workspace desktop",
   "windows": ["workspace", "sessions"],
   "remote": {
     "urls": [
-      "http://127.0.0.1:*/*",
-      "http://localhost:*/*",
+      "http://127.0.0.1:8787/*",
+      "http://localhost:8787/*",
       "https://*.ts.net/*"
     ]
   },
   "permissions": [
-    "core:default",
-    "window-state:default",
-    "global-shortcut:default"
+    "core:default"
   ]
 }

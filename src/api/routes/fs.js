@@ -6,7 +6,7 @@ const path = require('path');
 const { isSafeRelativePath, normalizePath, toSafeRelPath, resolveContainedPath, isWithinRoot, isSecretPath } = require('../../core/path-guard');
 const { createCwdAuthorizer } = require('../cwd-auth');
 const { findProjectIcon } = require('../../collect/file-preview');
-const { resolveWorkspaceRoot } = require('../../infra/workspace-paths');
+const { resolveWorkspaceRoot, resolveSafeContainedTarget } = require('../../infra/workspace-paths');
 
 const IMAGE_MIMES = {
   '.png': 'image/png',
@@ -98,12 +98,16 @@ module.exports = ({ filePreview, fileList, projectGit, projectGitCommit, termina
       if (!target || !isWithinRoot(realRoot, target) || target.toLowerCase() === realRoot.toLowerCase()) {
         return text(res, 403, 'subpasta fora da pasta raiz autorizada');
       }
+      const safeCheck = resolveSafeContainedTarget(realRoot, target);
+      if (!safeCheck.ok) {
+        return text(res, 403, safeCheck.error || 'subpasta atravessa link fora da pasta raiz autorizada');
+      }
       try {
-        fs.mkdirSync(target, { recursive: true });
+        fs.mkdirSync(safeCheck.target, { recursive: true });
       } catch (e) {
         return text(res, 500, e.message || 'não foi possível criar a subpasta');
       }
-      return json(res, { ok: true, path: target, relPath: rel });
+      return json(res, { ok: true, path: safeCheck.target, relPath: rel });
     } },
 
     { method: 'GET', path: '/api/fs/project-icon', handler: async ({ res, url }) => {
@@ -242,6 +246,7 @@ module.exports = ({ filePreview, fileList, projectGit, projectGitCommit, termina
         const headers = {
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'private, max-age=60',
+          ...((r.contentType || '').includes('svg') ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
           ...(download ? { 'Content-Disposition': `attachment; filename="${fname}"` } : {}),
         };
         return send(res, 200, r.contentType || 'application/octet-stream', r.buffer, headers);

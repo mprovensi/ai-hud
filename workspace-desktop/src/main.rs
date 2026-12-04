@@ -40,6 +40,12 @@ struct HudConfig {
     primary_hub_url: Option<String>,
     #[serde(rename = "desktopShortcut")]
     desktop_shortcut: Option<String>,
+    #[serde(rename = "workspaceDir")]
+    workspace_dir: Option<String>,
+    #[serde(rename = "allowedRoots")]
+    allowed_roots: Option<Vec<String>>,
+    #[serde(rename = "pinnedProjects")]
+    pinned_projects: Option<Vec<String>>,
     peers: Option<Vec<PeerConfig>>,
 }
 
@@ -87,6 +93,8 @@ struct RuntimeState {
     local_port: u16,
     local_token: String,
     local_machine: String,
+    workspace_dir: Option<PathBuf>,
+    allowed_roots: Vec<String>,
     shortcut_label: Mutex<Option<String>>,
     mode: Mutex<ActiveMode>,
     pinned_local: Mutex<bool>,
@@ -478,9 +486,114 @@ fn strip_windows_verbatim(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+fn resolve_workspace_dir(root: Option<&Path>, cfg: &HudConfig) -> Option<PathBuf> {
+    if let Some(ref custom) = cfg.workspace_dir {
+        let clean = custom.trim();
+        if !clean.is_empty() {
+            return Some(PathBuf::from(clean));
+        }
+    }
+    if let Ok(data_dir) = std::env::var("AI_HUD_DATA_DIR") {
+        let clean = data_dir.trim();
+        if !clean.is_empty() {
+            return Some(PathBuf::from(clean).join("workspace"));
+        }
+    }
+    root.map(|r| r.join("data").join("workspace"))
+}
+
+fn origin_matches_url(candidate: &Url, allowed_raw: &str) -> bool {
+    let Ok(allowed) = Url::parse(allowed_raw) else {
+        return false;
+    };
+    candidate.scheme() == allowed.scheme()
+        && candidate.host_str() == allowed.host_str()
+        && candidate.port_or_known_default() == allowed.port_or_known_default()
+}
+
+fn is_trusted_url(url: &Url, rt: &RuntimeState) -> bool {
+    if url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost") {
+        return true;
+    }
+    if origin_matches_url(url, &rt.local.workspace) {
+        return true;
+    }
+    if url.scheme() == "http"
+        && matches!(url.host_str(), Some("127.0.0.1") | Some("localhost"))
+        && url.port_or_known_default() == Some(rt.local_port)
+    {
+        return true;
+    }
+    if let Some(ref p) = rt.primary {
+        if origin_matches_url(url, &p.workspace) || origin_matches_url(url, &p.probe_url) {
+            return true;
+        }
+    }
+    false
+}
+
+fn ensure_trusted_window(window: &tauri::WebviewWindow, rt: &RuntimeState) -> Result<(), String> {
+    let current = window
+        .url()
+        .map_err(|_| "Origem da janela indisponível.".to_string())?;
+    if !is_trusted_url(&current, rt) {
+        return Err("Origem não autorizada para comandos nativos.".to_string());
+    }
+    Ok(())
+}
+
+fn collect_authorized_roots(rt: &RuntimeState) -> Vec<PathBuf> {
+    let mut raw_roots: Vec<String> = rt.allowed_roots.clone();
+    if let Some(ref ws_dir) = rt.workspace_dir {
+        let ws_file = ws_dir.join("workspace.json");
+        if let Ok(raw) = fs::read_to_string(ws_file) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(entities) = val.get("entities").and_then(|v| v.as_array()) {
+                    for ent in entities {
+                        if let Some(bindings) = ent.get("projectBindings").and_then(|v| v.as_array()) {
+                            for b in bindings {
+                                if let Some(c) = b.get("cwd").and_then(|v| v.as_str()) {
+                                    if !c.trim().is_empty() {
+                                        raw_roots.push(c.trim().to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(gm) = val.get("groupMeta").and_then(|v| v.as_object()) {
+                    for meta in gm.values() {
+                        if let Some(c) = meta.get("rootCwd").and_then(|v| v.as_str()) {
+                            if !c.trim().is_empty() {
+                                raw_roots.push(c.trim().to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    raw_roots
+        .into_iter()
+        .filter_map(|p| fs::canonicalize(p).ok())
+        .collect()
+}
+
+fn is_authorized_project_cwd(real_cwd: &Path, rt: &RuntimeState) -> bool {
+    let roots = collect_authorized_roots(rt);
+    if roots.is_empty() {
+        return false;
+    }
+    roots.iter().any(|r| real_cwd.starts_with(r))
+}
+
 fn is_protected_for_trash(rel_path: &str) -> bool {
     let norm = rel_path.replace('\\', "/").to_lowercase();
-    let segs: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
+    let segs: Vec<&str> = norm
+        .split('/')
+        .map(|s| s.trim_end_matches(|c| c == '.' || c == ' '))
+        .filter(|s| !s.is_empty())
+        .collect();
     if segs.is_empty() {
         return true;
     }
@@ -502,7 +615,12 @@ fn is_protected_for_trash(rel_path: &str) -> bool {
     false
 }
 
-fn resolve_contained_project_path(cwd: &str, rel_path: &str) -> Result<PathBuf, String> {
+fn resolve_contained_project_path(
+    cwd: &str,
+    rel_path: &str,
+    rt: &RuntimeState,
+    for_trash: bool,
+) -> Result<PathBuf, String> {
     let clean_cwd = cwd.trim();
     let clean_rel = rel_path.trim().replace('\\', "/");
     if clean_cwd.is_empty() || clean_rel.is_empty() {
@@ -520,6 +638,9 @@ fn resolve_contained_project_path(cwd: &str, rel_path: &str) -> Result<PathBuf, 
     if !real_cwd.is_dir() {
         return Err("Pasta do projeto inválida.".to_string());
     }
+    if !is_authorized_project_cwd(&real_cwd, rt) {
+        return Err("Pasta fora dos projetos autorizados do AI Workspace.".to_string());
+    }
 
     let mut joined = real_cwd.clone();
     let mut depth = 0usize;
@@ -528,6 +649,13 @@ fn resolve_contained_project_path(cwd: &str, rel_path: &str) -> Result<PathBuf, 
             Component::Normal(part) => {
                 joined.push(part);
                 depth += 1;
+                if for_trash {
+                    let meta = fs::symlink_metadata(&joined)
+                        .map_err(|_| "Arquivo não encontrado.".to_string())?;
+                    if meta.file_type().is_symlink() {
+                        return Err("Links simbólicos/junctions não podem ser enviados para a Lixeira.".to_string());
+                    }
+                }
             }
             Component::CurDir => {}
             _ => return Err("Caminho relativo contém segmento proibido.".to_string()),
@@ -536,14 +664,25 @@ fn resolve_contained_project_path(cwd: &str, rel_path: &str) -> Result<PathBuf, 
     if depth == 0 {
         return Err("Não é permitido operar na raiz do projeto.".to_string());
     }
-    if fs::symlink_metadata(&joined).is_err() {
-        return Err("Arquivo ou pasta não encontrado.".to_string());
+    let leaf_meta = fs::symlink_metadata(&joined)
+        .map_err(|_| "Arquivo ou pasta não encontrado.".to_string())?;
+    if for_trash && !leaf_meta.is_file() {
+        return Err("Apenas arquivos comuns podem ser enviados para a Lixeira.".to_string());
     }
 
     let real_target = fs::canonicalize(&joined)
         .map_err(|_| "Não foi possível resolver o destino.".to_string())?;
     if !real_target.starts_with(&real_cwd) || real_target == real_cwd {
         return Err("Destino fora da pasta do projeto (bloqueado por segurança).".to_string());
+    }
+    if for_trash {
+        let rel_real = real_target
+            .strip_prefix(&real_cwd)
+            .map_err(|_| "Destino fora da pasta do projeto.".to_string())?;
+        let rel_real_str = rel_real.to_string_lossy();
+        if is_protected_for_trash(&rel_real_str) {
+            return Err("Arquivo protegido não pode ser enviado para a Lixeira.".to_string());
+        }
     }
     Ok(strip_windows_verbatim(&real_target))
 }
@@ -595,22 +734,31 @@ fn register_global_shortcut(app: &AppHandle, configured: Option<&str>) -> Option
 }
 
 #[tauri::command]
-fn desktop_info(state: tauri::State<'_, Arc<RuntimeState>>) -> DesktopInfo {
+fn desktop_info(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<RuntimeState>>,
+) -> Result<DesktopInfo, String> {
+    ensure_trusted_window(&window, &state)?;
     let shortcut = state
         .shortcut_label
         .lock()
         .ok()
         .and_then(|g| g.clone());
-    DesktopInfo {
+    Ok(DesktopInfo {
         desktop: true,
         platform: std::env::consts::OS.to_string(),
         local_machine: state.local_machine.clone(),
         shortcut,
-    }
+    })
 }
 
 #[tauri::command]
-async fn pick_folder_native(initial_dir: Option<String>) -> Result<PickFolderResult, String> {
+async fn pick_folder_native(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<RuntimeState>>,
+    initial_dir: Option<String>,
+) -> Result<PickFolderResult, String> {
+    ensure_trusted_window(&window, &state)?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut dialog = rfd::FileDialog::new().set_title("Selecionar pasta do projeto");
         if let Some(dir) = initial_dir {
@@ -640,11 +788,17 @@ async fn pick_folder_native(initial_dir: Option<String>) -> Result<PickFolderRes
 }
 
 #[tauri::command]
-async fn trash_path_native(cwd: String, rel_path: String) -> Result<TrashResult, String> {
+async fn trash_path_native(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<RuntimeState>>,
+    cwd: String,
+    rel_path: String,
+) -> Result<TrashResult, String> {
+    ensure_trusted_window(&window, &state)?;
     if is_protected_for_trash(&rel_path) {
         return Err("Arquivo protegido não pode ser enviado para a Lixeira.".to_string());
     }
-    let target = resolve_contained_project_path(&cwd, &rel_path)?;
+    let target = resolve_contained_project_path(&cwd, &rel_path, &state, true)?;
     tauri::async_runtime::spawn_blocking(move || {
         trash::delete(&target).map_err(|e| format!("Falha ao mover para a Lixeira: {}", e))?;
         Ok(TrashResult {
@@ -657,14 +811,23 @@ async fn trash_path_native(cwd: String, rel_path: String) -> Result<TrashResult,
 }
 
 #[tauri::command]
-fn reveal_in_explorer(cwd: String, rel_path: Option<String>) -> Result<bool, String> {
+fn reveal_in_explorer(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<RuntimeState>>,
+    cwd: String,
+    rel_path: Option<String>,
+) -> Result<bool, String> {
+    ensure_trusted_window(&window, &state)?;
     let target = match rel_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(rel) => resolve_contained_project_path(&cwd, rel)?,
+        Some(rel) => resolve_contained_project_path(&cwd, rel, &state, false)?,
         None => {
             let real_cwd = fs::canonicalize(cwd.trim())
                 .map_err(|_| "Pasta do projeto não encontrada nesta máquina.".to_string())?;
             if !real_cwd.is_dir() {
                 return Err("Pasta do projeto inválida.".to_string());
+            }
+            if !is_authorized_project_cwd(&real_cwd, &state) {
+                return Err("Pasta fora dos projetos autorizados do AI Workspace.".to_string());
             }
             strip_windows_verbatim(&real_cwd)
         }
@@ -673,9 +836,13 @@ fn reveal_in_explorer(cwd: String, rel_path: Option<String>) -> Result<bool, Str
 
     #[cfg(target_os = "windows")]
     {
+        let target_str = target.to_string_lossy();
+        if target_str.contains('"') || target_str.contains('\0') || target_str.contains('\r') || target_str.contains('\n') {
+            return Err("Caminho inválido para o Windows Explorer.".to_string());
+        }
         let mut cmd = Command::new("explorer.exe");
         if select_file {
-            cmd.arg(format!("/select,{}", target.to_string_lossy()));
+            cmd.raw_arg(format!("/select,\"{}\"", target_str));
         } else {
             cmd.arg(target.as_os_str());
         }
@@ -713,6 +880,14 @@ fn main() {
     let root = find_repo_root();
     let cfg = read_hud_config(root.as_deref());
     let local_machine = detect_local_machine(&cfg);
+    let workspace_dir = resolve_workspace_dir(root.as_deref(), &cfg);
+    let mut allowed_roots: Vec<String> = Vec::new();
+    if let Some(ref roots) = cfg.allowed_roots {
+        allowed_roots.extend(roots.iter().cloned());
+    }
+    if let Some(ref pins) = cfg.pinned_projects {
+        allowed_roots.extend(pins.iter().cloned());
+    }
     let configured_shortcut = cfg.desktop_shortcut.clone();
     let (primary, local, local_port, local_token) = build_endpoints(&cfg);
 
@@ -726,6 +901,8 @@ fn main() {
         local_port,
         local_token,
         local_machine,
+        workspace_dir,
+        allowed_roots,
         shortcut_label: Mutex::new(None),
         mode: Mutex::new(ActiveMode::Local),
         pinned_local: Mutex::new(false),
@@ -741,18 +918,20 @@ fn main() {
             let (_, target) = rt.active_target();
             let title = window_title("AI Workspace", &target.label);
             if let Some(deep_url) = extract_open_url_arg(&args) {
-                if let Some(win) = app.get_webview_window("workspace") {
-                    let _ = win.set_title(&title);
-                    if let Ok(parsed) = Url::parse(&deep_url) {
-                        let _ = win.navigate(parsed);
+                if let Ok(parsed) = Url::parse(&deep_url) {
+                    if is_trusted_url(&parsed, &rt) {
+                        if let Some(win) = app.get_webview_window("workspace") {
+                            let _ = win.set_title(&title);
+                            let _ = win.navigate(parsed);
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                            let _ = win.set_focus();
+                        } else {
+                            open_or_focus_window(app, "workspace", &title, &deep_url, 1360.0, 860.0);
+                        }
+                        return;
                     }
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                } else {
-                    open_or_focus_window(app, "workspace", &title, &deep_url, 1360.0, 860.0);
                 }
-                return;
             }
             open_or_focus_window(app, "workspace", &title, &target.workspace, 1360.0, 860.0);
         }))
@@ -829,7 +1008,10 @@ fn main() {
                     update_boot_progress(&app_boot, 68, &load_msg, 2);
 
                     let title = window_title("AI Workspace", &target.label);
-                    let nav_url = start_url_override.unwrap_or_else(|| target.workspace.clone());
+                    let trusted_override = start_url_override.filter(|raw| {
+                        Url::parse(raw).map(|u| is_trusted_url(&u, &rt_boot)).unwrap_or(false)
+                    });
+                    let nav_url = trusted_override.unwrap_or_else(|| target.workspace.clone());
                     if let Some(ws) = app_boot.get_webview_window("workspace") {
                         let _ = ws.set_title(&title);
                         if let Ok(url) = Url::parse(&nav_url) {

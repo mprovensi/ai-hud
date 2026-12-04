@@ -23,7 +23,7 @@ function buildSnapshot({ sessions, now, quotas, pendingInfo, ollamaState, remote
     const modelsList = s.models ? [...s.models] : [];
     const model = modelsList.length ? String(modelsList[modelsList.length - 1] || '') : '';
     return {
-      tool: s.tool, id: s.id, where: s.where || '', ...(model ? { model } : {}), project: s.project || base(s.cwd) || '—', title: (chain && chain[0] && (chain[0].title || chain[0].firstPrompt)) || s.title || s.firstPrompt,
+      tool: s.tool, id: s.id, where: s.where || '', ...(model ? { model } : {}), ...(s.cwd ? { cwd: s.cwd } : {}), project: s.project || base(s.cwd) || '—', title: (chain && chain[0] && (chain[0].title || chain[0].firstPrompt)) || s.title || s.firstPrompt,
       start: Number.isFinite(earliestStart) ? earliestStart : Date.parse(s.start), end: Date.parse(s.end), state: sessionState(s, now), lastTool: s.lastTool,
       completedAt: s.completedAt || 0,
       tokens: s.input + s.output + s.cacheWrite + (s.subTokens || 0), prompts: totalPrompts,

@@ -331,6 +331,7 @@ export function CardEditor({
 
   const [undoing, setUndoing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [recentImportCount, setRecentImportCount] = useState<number | null>(null);
   const [pendingExternalReload, setPendingExternalReload] = useState(false);
 
@@ -364,6 +365,7 @@ export function CardEditor({
   async function load(ignoreDraft = false, showSkeleton = false) {
     const seq = ++loadSeqRef.current;
     if (showSkeleton) setLoadingBoard(true);
+    setLoadError('');
     setConflict(null);
     try {
       const r = hasProjectCwd
@@ -402,19 +404,25 @@ export function CardEditor({
       }
       setBaseHash(r.hash || '');
     } catch (e) {
-      if (seq === loadSeqRef.current) onNotify((e as Error).message, true);
+      if (seq === loadSeqRef.current) {
+        const msg = (e as Error).message || 'Não foi possível carregar o quadro do projeto.';
+        setLoadError(msg);
+        onNotify(msg, true);
+      }
     } finally {
       if (seq === loadSeqRef.current) setLoadingBoard(false);
     }
   }
 
   async function refreshProjectDocs() {
+    const sentKey = boardKeyRef.current;
     if (!hasProjectCwd) {
       setProjectDocs([]);
       return;
     }
     try {
       const r = await api.listProjectDocs(entityId);
+      if (boardKeyRef.current !== sentKey) return;
       const list = r.docs || [];
       setProjectDocs(list);
       const defaults = list
@@ -422,11 +430,16 @@ export function CardEditor({
         .map((d) => d.path);
       setSelectedDocs(defaults.length ? defaults : list.slice(0, 5).map((d) => d.path));
     } catch {
-      setProjectDocs([]);
+      if (boardKeyRef.current === sentKey) setProjectDocs([]);
     }
   }
 
   useEffect(() => {
+    setCard(null);
+    setDirty(false);
+    setBaseHash('');
+    setLoadError('');
+    queuedSaveRef.current = null;
     setDetailModal(null);
     setImportOpen(false);
     setAiStructEstimate(null);
@@ -441,6 +454,7 @@ export function CardEditor({
   // Atualização transparente em disco (sem banner ruidoso — apenas reflete na tela!)
   async function checkExternalUpdate(manual = false) {
     if (savingRef.current) return;
+    const sentKey = boardKeyRef.current;
     if (manual) setRefreshing(true);
     try {
       const r = hasProjectCwd
@@ -453,6 +467,7 @@ export function CardEditor({
             content: f.content,
             hash: f.hash,
           }));
+      if (boardKeyRef.current !== sentKey) return;
       setStorage(r.storage);
       setOfflineFallback(!!r.offlineFallback);
       const nextHash = r.hash || '';
@@ -483,9 +498,9 @@ export function CardEditor({
         }
       }
     } catch (e) {
-      if (manual) onNotify((e as Error).message, true);
+      if (manual && boardKeyRef.current === sentKey) onNotify((e as Error).message, true);
     } finally {
-      if (manual) setRefreshing(false);
+      if (manual && boardKeyRef.current === sentKey) setRefreshing(false);
     }
   }
 
@@ -497,6 +512,7 @@ export function CardEditor({
   }, [entityId, filePath, hasProjectCwd]);
 
   async function refreshGitStatus(showToast = false): Promise<GitInfo | null> {
+    const sentKey = boardKeyRef.current;
     if (!projectCwd || offlineFallback) {
       setGitInfo(null);
       return null;
@@ -504,6 +520,7 @@ export function CardEditor({
     setCheckingGit(true);
     try {
       const g = await api.getGit(projectCwd, projectMachine);
+      if (boardKeyRef.current !== sentKey) return null;
       setGitInfo(g);
       if (showToast) {
         if (!g.isRepo) onNotify('Esta pasta não é um repositório Git.');
@@ -512,10 +529,10 @@ export function CardEditor({
       }
       return g;
     } catch (e) {
-      if (showToast) onNotify((e as Error).message, true);
+      if (showToast && boardKeyRef.current === sentKey) onNotify((e as Error).message, true);
       return null;
     } finally {
-      setCheckingGit(false);
+      if (boardKeyRef.current === sentKey) setCheckingGit(false);
     }
   }
 
@@ -695,6 +712,17 @@ export function CardEditor({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [card, baseHash, saving, offlineFallback, detailModal]);
+
+  if (!card && loadError && !loadingBoard) {
+    return (
+      <div className="empty" style={{ padding: 24 }}>
+        <div style={{ color: 'var(--danger, #e57373)', marginBottom: 10 }}>{loadError}</div>
+        <button className="btn btn-sm" onClick={() => load(false, true)}>
+          Tentar novamente
+        </button>
+      </div>
+    );
+  }
 
   if (loadingBoard || !card) {
     return (

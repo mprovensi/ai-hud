@@ -272,18 +272,18 @@ export const api = {
       usage?: UsageAggregate;
     }>('/api/memory'),
 
-  getMemory: (project: string, cwd?: string) =>
+  getMemory: (project: string, cwd?: string, machine?: string) =>
     apiFetch<MemoryData>(
-      `/api/memory?project=${encodeURIComponent(project)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ''}`,
+      `/api/memory?project=${encodeURIComponent(project)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ''}${machine ? `&machine=${encodeURIComponent(machine)}` : ''}`,
     ),
 
-  saveMemoryFile: (body: { project: string; cwd?: string; mode?: string; file: string; content: string; baseHash?: string }) =>
+  saveMemoryFile: (body: { project: string; cwd?: string; machine?: string; mode?: string; file: string; content: string; baseHash?: string }) =>
     apiFetch<{ ok: boolean; file: string; hash: string }>('/api/memory/file', {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
 
-  runDream: (body: { project: string; cwd?: string; force?: boolean; ignoreQuota?: boolean }) =>
+  runDream: (body: { project: string; cwd?: string; machine?: string; force?: boolean; ignoreQuota?: boolean }) =>
     apiFetch<{
       ok: boolean;
       skipped?: boolean;
@@ -298,19 +298,19 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body) },
     ),
 
-  refreshMemoryState: (body: { project: string; cwd?: string; mode?: string }) =>
+  refreshMemoryState: (body: { project: string; cwd?: string; machine?: string; mode?: string }) =>
     apiFetch<{ ok: boolean; tokensUsed: number; llmCalls: number; file: string; hash: string; content: string }>('/api/memory/refresh-state', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
 
-  undoDream: (body: { project: string; cwd?: string }) =>
+  undoDream: (body: { project: string; cwd?: string; machine?: string }) =>
     apiFetch<{ ok: boolean; backup: string; restored: number }>('/api/memory/undo', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
 
-  installBridges: (body: { project: string; cwd: string; mode?: string }) =>
+  installBridges: (body: { project: string; cwd: string; machine?: string; mode?: string }) =>
     apiFetch<{ ok: boolean; updated: string[]; memoryDir: string }>('/api/memory/bridges', {
       method: 'POST',
       body: JSON.stringify(body),

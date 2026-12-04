@@ -1402,6 +1402,7 @@ export function App() {
                   {entityTab === 'step' && activeStep ? (
                     activeStep.viewer === 'card' || activeStep.path.endsWith('.card.json') ? (
                       <CardEditor
+                        key={`${selectedEntity.id}:${activeStep.path}`}
                         entityId={selectedEntity.id}
                         filePath={activeStep.path}
                         hasProjectCwd={!!activeBinding}
@@ -1438,6 +1439,7 @@ export function App() {
                     <MemoryPanel
                       project={selectedEntity.id}
                       cwd={activeBinding?.cwd}
+                      machine={activeBinding?.machine}
                       onNotify={notify}
                     />
                   ) : entityTab === 'files' && activeBinding ? (

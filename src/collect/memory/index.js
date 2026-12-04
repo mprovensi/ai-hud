@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { MEMORY_FILES, PROFILE_MAX_LINES, PROFILE_REL_PATH, projectSlug, selectDeltaSessions, normalizeUserProfile } = require('../../core/memory');
 const { detectPathPlatform } = require('../../core/path-guard');
-const { hashContent } = require('../../infra/workspace-paths');
+const { hashContent, resolveSafeContainedTarget } = require('../../infra/workspace-paths');
 
 function readUserProfile(workspaceRoot) {
   const full = path.join(workspaceRoot, 'context', 'profile.md');
@@ -61,12 +61,17 @@ function listEpisodicNotes(memDir) {
 
 function readProjectMemory({ workspaceRoot, project = '', cwd = '', mode = '', sessions = [] }) {
   const resolved = resolveProjectMemoryDir({ workspaceRoot, project, cwd, mode });
+  const containmentRoot = resolved.mode === 'in-repo' && cwd ? cwd : workspaceRoot;
+  const hasRoot = !!(containmentRoot && fs.existsSync(containmentRoot));
   const files = {};
   const hashes = {};
   let hasAny = false;
   for (const name of MEMORY_FILES) {
     const full = path.join(resolved.dir, name);
-    const content = readTextSafe(full);
+    let content = '';
+    if (!hasRoot || resolveSafeContainedTarget(containmentRoot, full).ok) {
+      content = readTextSafe(full);
+    }
     if (content) hasAny = true;
     files[name] = content;
     hashes[name] = hashContent(content);

@@ -17,10 +17,11 @@ const MEM_TABS = [
 interface Props {
   project: string;
   cwd?: string;
+  machine?: string;
   onNotify: (msg: string, err?: boolean) => void;
 }
 
-export function MemoryPanel({ project, cwd, onNotify }: Props) {
+export function MemoryPanel({ project, cwd, machine, onNotify }: Props) {
   const [mem, setMem] = useState<MemoryData | null>(null);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -35,7 +36,7 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
     setLoading(true);
     setLoadError('');
     try {
-      const data = await api.getMemory(project, cwd);
+      const data = await api.getMemory(project, cwd, machine);
       setMem(data);
       setDraft(data.files[tab] || '');
     } catch (e) {
@@ -51,7 +52,7 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
     setEditing(false);
     setMem(null);
     load();
-  }, [project, cwd]);
+  }, [project, cwd, machine]);
 
   useEffect(() => {
     if (mem) setDraft(mem.files[tab] || '');
@@ -64,6 +65,7 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
       await api.saveMemoryFile({
         project,
         cwd,
+        machine,
         mode: mem.mode,
         file: tab,
         content: draft,
@@ -83,7 +85,7 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
   async function handleDream(force = false) {
     setDreaming(true);
     try {
-      const r = await api.runDream({ project, cwd, force, ignoreQuota: true });
+      const r = await api.runDream({ project, cwd, machine, force, ignoreQuota: true });
       if (r.skipped) {
         onNotify(r.reason || 'Nenhuma sessão nova para consolidar.');
       } else {
@@ -102,7 +104,7 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
     if (refreshingState) return;
     setRefreshingState(true);
     try {
-      await api.refreshMemoryState({ project, cwd, mode: mem?.mode });
+      await api.refreshMemoryState({ project, cwd, machine, mode: mem?.mode });
       onNotify('Estado atual (current-state.md) atualizado sem gastar tokens (0-LLM).');
       setTab('current-state.md');
       setEditing(false);
@@ -117,7 +119,7 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
   async function handleUndo() {
     if (!window.confirm('Restaurar a memória para o estado imediatamente anterior ao último Dreaming?')) return;
     try {
-      const r = await api.undoDream({ project, cwd });
+      const r = await api.undoDream({ project, cwd, machine });
       onNotify(`Backup ${r.backup} restaurado (${r.restored} arquivos).`);
       await load();
     } catch (e) {
@@ -128,7 +130,7 @@ export function MemoryPanel({ project, cwd, onNotify }: Props) {
   async function handleBridges() {
     if (!cwd) return onNotify('Vincule uma pasta local ao projeto para instalar pontes.', true);
     try {
-      const r = await api.installBridges({ project, cwd, mode: 'in-repo' });
+      const r = await api.installBridges({ project, cwd, machine, mode: 'in-repo' });
       onNotify(`Pontes atualizadas: ${r.updated.join(', ')}`);
       await load();
     } catch (e) {

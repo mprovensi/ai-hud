@@ -1,5 +1,5 @@
 // Regras puras da Base de Memória Compartilhada entre IAs por projeto e do Dreaming (camada core: sem I/O).
-const { normalizePath, samePath } = require('./path-guard');
+const { detectPathPlatform, normalizePath, samePath } = require('./path-guard');
 const { redactSecrets } = require('./redact');
 
 const MEMORY_MAX_LINES = 150;
@@ -31,7 +31,7 @@ function enforceLineCap(markdown, maxLines = MEMORY_MAX_LINES) {
 
 function sessionMatchesProject(s, { project = '', cwd = '' } = {}) {
   if (!s || s.subagent) return false;
-  if (cwd && s.cwd && samePath(s.cwd, cwd)) return true;
+  if (cwd && s.cwd && samePath(s.cwd, cwd, detectPathPlatform(cwd || s.cwd))) return true;
   if (project) {
     const targetSlug = projectSlug(project);
     if (s.project && projectSlug(s.project) === targetSlug) return true;

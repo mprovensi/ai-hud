@@ -382,7 +382,9 @@
   function loadWsMemory(ent) {
     var binding = (ent.projectBindings && ent.projectBindings[0]) || null;
     var proj = (binding && binding.cwd ? binding.cwd.split(/[\\/]/).filter(Boolean).pop() : '') || ent.title || ent.id;
-    var q = '/api/memory?project=' + encodeURIComponent(proj) + (binding && binding.cwd ? '&cwd=' + encodeURIComponent(binding.cwd) : '');
+    var q = '/api/memory?project=' + encodeURIComponent(proj) +
+      (binding && binding.cwd ? '&cwd=' + encodeURIComponent(binding.cwd) : '') +
+      (binding && binding.machine ? '&machine=' + encodeURIComponent(binding.machine) : '');
     request('GET', q, function (err, m) {
       var pane = $('wsEntPane');
       if (!pane || wsState.entityId !== ent.id || wsState.tab !== 'memory') return;
@@ -397,7 +399,8 @@
         btns += '<button type="button" class="btn ws-mf' + (cur === files[i] ? ' on' : '') + '" data-mf="' + esc(files[i]) + '">' + esc(files[i].replace(/\.md$/, '')) + '</button>';
       }
       btns += '<button type="button" class="btn ws-dream-btn" id="wsDreamBtn">Dream</button></div>';
-      var content = (m && m.files && m.files[cur] && m.files[cur].content) || '';
+      var rawFile = m && m.files && m.files[cur];
+      var content = typeof rawFile === 'string' ? rawFile : (rawFile && rawFile.content) || '';
       pane.innerHTML = '<div class="panel ws-panel">' + btns +
         (content ? '<div class="md ws-md">' + wsMd(content) + '</div>' : '<p class="empty">Arquivo vazio (' + esc(cur) + ').</p>') +
         '</div>';
@@ -419,7 +422,7 @@
             if (dErr) return flash('Dreaming falhou: ' + dErr.message, false);
             flash(dr && dr.skipped ? ('Dreaming pulado: ' + dr.reason) : 'Memória consolidada!');
             loadWsMemory(ent);
-          }, { project: proj, cwd: binding && binding.cwd ? binding.cwd : '', force: true });
+          }, { project: proj, cwd: binding && binding.cwd ? binding.cwd : '', machine: binding && binding.machine ? binding.machine : '', force: true });
         };
       }
     });

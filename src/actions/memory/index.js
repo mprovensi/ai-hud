@@ -161,6 +161,11 @@ function createMemoryActions({
     }
     const resolved = resolveProjectMemoryDir({ workspaceRoot: root(), project, cwd, mode });
     const target = path.join(resolved.dir, file);
+    const containmentRoot = resolved.mode === 'in-repo' && cwd ? cwd : root();
+    if (containmentRoot && fs.existsSync(containmentRoot)) {
+      const check = resolveSafeContainedTarget(containmentRoot, target);
+      if (!check.ok) return { status: 403, body: check.error || 'Destino de memória fora da raiz autorizada.' };
+    }
     if (fs.existsSync(target)) {
       const currentRaw = fs.readFileSync(target, 'utf8');
       const currentHash = hashContent(currentRaw);
@@ -176,11 +181,6 @@ function createMemoryActions({
       }
     }
     const clean = file === 'pinned.md' ? String(content || '') : redactSecrets(String(content || '')).text;
-    const containmentRoot = resolved.mode === 'in-repo' && cwd ? cwd : root();
-    if (containmentRoot && fs.existsSync(containmentRoot)) {
-      const check = resolveSafeContainedTarget(containmentRoot, target);
-      if (!check.ok) return { status: 403, body: check.error || 'Destino de memória fora da raiz autorizada.' };
-    }
     try {
       writeAtomicWithBackup({
         filePath: target,
@@ -345,27 +345,46 @@ function createMemoryActions({
         };
       }
 
-      fs.mkdirSync(path.join(resolved.dir, 'sessions'), { recursive: true });
+      const containmentRoot = resolved.mode === 'in-repo' && cwd ? cwd : root();
+      const assertContained = (fp) => {
+        if (!containmentRoot || !fs.existsSync(containmentRoot)) return fp;
+        const chk = resolveSafeContainedTarget(containmentRoot, fp);
+        if (!chk.ok) {
+          const err = new Error(chk.error || 'Destino de memória fora da raiz autorizada.');
+          err.status = 403;
+          throw err;
+        }
+        return chk.target;
+      };
+      const safeSessionsDir = assertContained(path.join(resolved.dir, 'sessions'));
+      const safeMemPath = assertContained(path.join(resolved.dir, 'MEMORY.md'));
+      const safeStatePath = assertContained(path.join(resolved.dir, 'current-state.md'));
+      const safeDecPath = assertContained(path.join(resolved.dir, 'decisions.md'));
+      const safePitPath = assertContained(path.join(resolved.dir, 'pitfalls.md'));
+      const safeLogPath = assertContained(path.join(resolved.dir, 'dream-log.md'));
+      const safeDreamStatePath = assertContained(path.join(resolved.dir, 'dream-state.json'));
+
+      fs.mkdirSync(safeSessionsDir, { recursive: true });
       snapshotBackup(resolved.dir, resolved.slug);
 
       // Nunca toca em pinned.md!
-      writeAtomic(path.join(resolved.dir, 'MEMORY.md'), consolidated.memoryMd);
-      writeAtomic(path.join(resolved.dir, 'current-state.md'), consolidated.currentStateMd);
+      writeAtomic(safeMemPath, consolidated.memoryMd);
+      writeAtomic(safeStatePath, consolidated.currentStateMd);
 
       if (consolidated.decisionsAppend) {
         const prev = latestMem.files['decisions.md'].trimEnd();
         const header = prev ? `${prev}\n\n` : '# Decisões Arquiteturais\n\n';
-        writeAtomic(path.join(resolved.dir, 'decisions.md'), `${header}${consolidated.decisionsAppend}\n`);
+        writeAtomic(safeDecPath, `${header}${consolidated.decisionsAppend}\n`);
       }
       if (consolidated.pitfallsAppend) {
         const prev = latestMem.files['pitfalls.md'].trimEnd();
         const header = prev ? `${prev}\n\n` : '# Armadilhas e Peculiaridades\n\n';
-        writeAtomic(path.join(resolved.dir, 'pitfalls.md'), `${header}${consolidated.pitfallsAppend}\n`);
+        writeAtomic(safePitPath, `${header}${consolidated.pitfallsAppend}\n`);
       }
 
       const day = new Date(ts).toISOString().slice(0, 10);
       if (consolidated.sessionNoteMd) {
-        const epPath = path.join(resolved.dir, 'sessions', `${day}.md`);
+        const epPath = assertContained(path.join(safeSessionsDir, `${day}.md`));
         const prevEp = fs.existsSync(epPath) ? fs.readFileSync(epPath, 'utf8').trimEnd() + '\n\n' : `# Sessões — ${day}\n\n`;
         writeAtomic(epPath, `${prevEp}${consolidated.sessionNoteMd}\n`);
       }
@@ -373,7 +392,7 @@ function createMemoryActions({
       const logLine = `- **${new Date(ts).toISOString()}** · \`${engineLabel}\` · ${batch.length} sessões · ${usageCompact} · ${durSec}s · ${consolidated.summary}`;
       const prevLog = latestMem.files['dream-log.md'].trimEnd();
       const nextLog = (prevLog ? `${prevLog}\n` : '# Histórico de Dreaming\n\n') + logLine + '\n';
-      writeAtomic(path.join(resolved.dir, 'dream-log.md'), nextLog);
+      writeAtomic(safeLogPath, nextLog);
 
       const nextSessions = { ...(dreamState.sessions || {}) };
       for (const s of batch) {
@@ -383,7 +402,7 @@ function createMemoryActions({
           tool: s.tool,
         };
       }
-      writeAtomic(path.join(resolved.dir, 'dream-state.json'), JSON.stringify({
+      writeAtomic(safeDreamStatePath, JSON.stringify({
         lastDreamAt: ts,
         lastEngine: engineLabel,
         lastSummary: consolidated.summary,
@@ -510,13 +529,25 @@ function createMemoryActions({
     } catch {}
     if (!dirs.length) return { status: 404, body: 'Nenhum backup de Dreaming disponível para restaurar.' };
     const latest = path.join(base, dirs[0]);
+    const containmentRoot = resolved.mode === 'in-repo' && cwd ? cwd : root();
+    if (containmentRoot && fs.existsSync(containmentRoot)) {
+      const dirCheck = resolveSafeContainedTarget(containmentRoot, resolved.dir);
+      if (!dirCheck.ok) return { status: 403, body: dirCheck.error || 'Pasta de memória fora da raiz autorizada.' };
+    }
     fs.mkdirSync(resolved.dir, { recursive: true });
     let restored = 0;
     for (const f of [...MEMORY_FILES, 'dream-state.json']) {
       if (f === 'pinned.md') continue;
       const src = path.join(latest, f);
       if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(resolved.dir, f));
+        const dst = path.join(resolved.dir, f);
+        if (containmentRoot && fs.existsSync(containmentRoot)) {
+          const chk = resolveSafeContainedTarget(containmentRoot, dst);
+          if (!chk.ok) return { status: 403, body: chk.error || `Destino ${f} atravessa link fora da raiz.` };
+          writeAtomic(chk.target, fs.readFileSync(src, 'utf8'));
+        } else {
+          writeAtomic(dst, fs.readFileSync(src, 'utf8'));
+        }
         restored++;
       }
     }

@@ -304,6 +304,31 @@ export interface QuotaHandoffSuggestion {
   alternatives: { tool: string; used: number | null }[];
 }
 
+export interface SharedTimelineEvent {
+  at: number;
+  tool: string;
+  type: 'create' | 'update' | 'handoff' | 'link' | 'publish' | string;
+  text: string;
+}
+
+export interface SharedSessionInfo {
+  id: string;
+  rev: number;
+  status?: 'active' | 'closed' | string;
+  goal?: string;
+  summary?: string;
+  driver?: { tool: string; model?: string; since?: number } | null;
+  tools: string[];
+  nativesCount: number;
+  decisions?: string[];
+  pending?: string[];
+  files?: string[];
+  links?: { id: string; note?: string }[];
+  timeline?: SharedTimelineEvent[];
+  createdAt?: number;
+  updatedAt?: number;
+}
+
 export interface SessionDetail extends SessionCard {
   cwd?: string;
   models?: string[];
@@ -314,7 +339,7 @@ export interface SessionDetail extends SessionCard {
   permission?: { id: string; tool: string; summary?: string } | null;
   history?: SessionHistoryMsg[] | null;
   testRun?: { ok: boolean; command?: string; summary?: string; at?: number } | null;
-  sharedSession?: { id: string; rev: number; tools: string[]; nativesCount: number } | null;
+  sharedSession?: SharedSessionInfo | null;
   quotaSuggestion?: QuotaHandoffSuggestion | null;
 }
 

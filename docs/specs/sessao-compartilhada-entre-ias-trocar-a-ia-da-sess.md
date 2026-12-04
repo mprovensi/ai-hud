@@ -33,9 +33,9 @@ Hoje cada sessão fica presa à IA que a iniciou (Claude, Codex, Gemini etc.). T
 - [x] Ferramentas MCP `session_create`, `session_read`, `session_update`, `session_handoff`, `session_link`, `session_publish` no `ai-hud-memory`
 - [x] Handoff do HUD cria ou reutiliza a sessão compartilhada (por id nativo), registra a troca e informa o id à nova IA
 - [x] Publicação na memória do projeto: `decision` → `decisions.md`, `pitfall` → `pitfalls.md`, `episodic` → `sessions/`
+- [x] UI da Linha do Tempo da Sessão Compartilhada (painel retrátil no AI Workspace + bloco na aba Detalhes do AI HUD clássico)
 
 ## 3. Fora de escopo (o que NÃO fazer agora)
-- UI própria de linha do tempo e seletor "trocar IA" dedicado
 - Escrita automática da sessão pelas IAs sem chamada MCP (por exemplo, hooks)
 - Sincronização entre máquinas além do peer-sync já existente do workspace
 

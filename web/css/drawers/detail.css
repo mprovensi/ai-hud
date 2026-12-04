@@ -219,6 +219,25 @@
 .slash-it:active { background: #252c3f; }
 .slash-it small { color: #8f96a6; margin-left: 6px; }
 .smeta-box { margin-bottom: 10px; }
+.stline-box { margin-bottom: 10px; }
+.stline-chain { font-size: .78em; color: #5fb8a4; margin-bottom: 6px; font-weight: 600; }
+.stline-goal { font-size: .82em; color: #d4d8e2; margin-bottom: 8px; line-height: 1.4; }
+.stline-sub { font-size: .74em; text-transform: uppercase; letter-spacing: .04em; color: #8f96a6; font-weight: 700; margin: 8px 0 4px; }
+.stline-sub.ok { color: #62c58a; }
+.stline-sub.warn { color: #e5c063; }
+.stline-list { margin: 0 0 6px 16px; padding: 0; font-size: .82em; color: #d4d8e2; line-height: 1.4; }
+.stline-list li { margin-bottom: 3px; }
+.stline-rail { border-left: 2px solid #2e3240; margin-left: 4px; padding-left: 10px; }
+.stline-ev { margin-bottom: 8px; }
+.stline-ev:last-child { margin-bottom: 0; }
+.stline-meta { font-size: .76em; color: #d9dde8; margin-bottom: 2px; }
+.stline-tag { display: inline-block; margin: 0 6px; padding: 1px 6px; border-radius: 99px; font-size: .92em; background: #1d222e; color: #9cb0cc; }
+.stline-t-handoff .stline-tag { color: #5fb8a4; background: #162624; }
+.stline-t-create .stline-tag { color: #62c58a; background: #17271e; }
+.stline-t-publish .stline-tag { color: #b08df8; background: #221b30; }
+.stline-t-link .stline-tag { color: #e5c063; background: #282315; }
+.stline-txt { font-size: .81em; color: #bcc3d2; line-height: 1.4; word-break: break-word; }
+.stline-files { font-size: .76em; margin-top: 8px; padding-top: 6px; border-top: 1px solid #252833; }
 .smeta-row { -webkit-align-items: stretch; align-items: stretch; margin-bottom: 7px; }
 .smeta-row:last-child { margin-bottom: 0; }
 .smeta-row .nsel { margin-bottom: 0; min-width: 0; }

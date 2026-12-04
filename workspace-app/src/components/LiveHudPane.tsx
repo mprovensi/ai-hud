@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   GitFork,
+  History,
   Link2,
   MessageSquare,
   Paperclip,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { ToolIcon } from '../ui';
+import { SharedTimelinePanel } from './SharedTimelinePanel';
 import type { CardStatus, MachineCaps, SessionCard, SessionDetail, SessionHistoryMsg, Snapshot } from '../types';
 
 const XtermPty = lazy(() => import('./XtermPty').then((m) => ({ default: m.XtermPty })));
@@ -227,6 +229,7 @@ export function LiveHudPane({
 
   // Handoff inline e troca transparente de IA no composer
   const [handoffOpen, setHandoffOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const [handoffTool, setHandoffTool] = useState('Claude Code');
   const [handoffModel, setHandoffModel] = useState('');
   const [handoffNote, setHandoffNote] = useState('');
@@ -426,6 +429,7 @@ export function LiveHudPane({
 
   // Notifica App.tsx quando a sessão aberta muda (para sincronizar deep link na URL)
   useEffect(() => {
+    setTimelineOpen(false);
     if (onSelectedSessionChange) onSelectedSessionChange(selectedId);
   }, [selectedId, onSelectedSessionChange]);
 
@@ -915,11 +919,26 @@ export function LiveHudPane({
           <div className="hud-chat-bar">
             <span className={`badge ${activeDetail.state}`}>{activeDetail.state}</span>
             <span className="badge" style={{ gap: 5 }}><ToolIcon tool={activeDetail.tool} size={11} /> {activeDetail.tool}</span>
-            {activeDetail.handoffChain && activeDetail.handoffChain.length > 1 && (
-              <span className="badge" style={{ fontSize: 10 }} title={`Histórico unificado: ${activeDetail.handoffChain.join(' → ')}`}>
-                {activeDetail.handoffChain.map((t) => (t === 'Claude Code' ? 'Claude' : t)).join(' → ')}
-              </span>
-            )}
+            {activeDetail.sharedSession && (() => {
+              const chain = activeDetail.handoffChain && activeDetail.handoffChain.length > 1 ? activeDetail.handoffChain : null;
+              const evCount = activeDetail.sharedSession.timeline?.length || 0;
+              return (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${timelineOpen ? 'btn-primary' : ''}`}
+                  style={{ fontSize: 10.5, padding: '2px 7px', gap: 4 }}
+                  onClick={() => {
+                    setTimelineOpen((v) => !v);
+                    if (!timelineOpen) setHandoffOpen(false);
+                  }}
+                  title="Ver linha do tempo da sessão compartilhada (trocas de IA, decisões, pendências e arquivos)"
+                >
+                  <History size={11} />
+                  {chain ? chain.map((t) => (t === 'Claude Code' ? 'Claude' : t)).join(' → ') : 'Linha do tempo'}
+                  {evCount > 0 && <span style={{ opacity: 0.8 }}>({evCount})</span>}
+                </button>
+              );
+            })()}
             {activeDetail.machine && <span className="badge">{activeDetail.machine}</span>}
             {!!activeDetail.contextWindow && activeDetail.contextWindow > 0 && (
               <span className="badge">ctx {Math.round(((activeDetail.context || 0) / activeDetail.contextWindow) * 100)}%</span>
@@ -1007,6 +1026,14 @@ export function LiveHudPane({
               </button>
             )}
           </div>
+
+          {/* Linha do tempo da sessão compartilhada */}
+          {timelineOpen && activeDetail.sharedSession && (
+            <SharedTimelinePanel
+              shared={activeDetail.sharedSession}
+              onClose={() => setTimelineOpen(false)}
+            />
+          )}
 
           {/* Handoff inline drawer */}
           {handoffOpen && (() => {

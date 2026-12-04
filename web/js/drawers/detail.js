@@ -103,6 +103,55 @@
     return html + '</div>';
   }
 
+  function renderSharedTimeline(d) {
+    var sh = d && d.sharedSession;
+    if (!sh) return '';
+    var evLabels = { create: 'Início', handoff: 'Troca de IA', publish: 'Memória', link: 'Vínculo', update: 'Atualização' };
+    var chain = sh.tools && sh.tools.length > 1 ? sh.tools.join(' → ') : '';
+    var html = '<div class="panel stline-box" id="sharedTimelineBox">' +
+      '<div class="row chead"><h2 class="grow">↪ Linha do tempo compartilhada</h2>' +
+      '<span class="htime">' + esc(sh.id || '') + (sh.rev ? ' · rev ' + sh.rev : '') + '</span></div>';
+    if (chain) {
+      html += '<div class="stline-chain">' + esc(chain) + '</div>';
+    }
+    if (sh.goal) {
+      html += '<div class="stline-goal"><b>Objetivo:</b> ' + esc(sh.goal) + '</div>';
+    }
+    if (sh.decisions && sh.decisions.length) {
+      html += '<div class="stline-sub ok">Decisões (' + sh.decisions.length + ')</div><ul class="stline-list">';
+      for (var di = 0; di < sh.decisions.length; di++) {
+        html += '<li>' + esc(sh.decisions[di]) + '</li>';
+      }
+      html += '</ul>';
+    }
+    if (sh.pending && sh.pending.length) {
+      html += '<div class="stline-sub warn">Pendências (' + sh.pending.length + ')</div><ul class="stline-list">';
+      for (var pi = 0; pi < sh.pending.length; pi++) {
+        html += '<li>' + esc(sh.pending[pi]) + '</li>';
+      }
+      html += '</ul>';
+    }
+    if (sh.timeline && sh.timeline.length) {
+      html += '<div class="stline-sub">Eventos (' + sh.timeline.length + ')</div><div class="stline-rail">';
+      for (var ei = 0; ei < sh.timeline.length; ei++) {
+        var ev = sh.timeline[ei] || {};
+        var lbl = evLabels[ev.type] || 'Atualização';
+        var toolNm = ev.tool === 'Claude Code' ? 'Claude' : (ev.tool || 'IA');
+        html += '<div class="stline-ev stline-t-' + esc(ev.type || 'update') + '">' +
+          '<div class="stline-meta"><b>' + esc(toolNm) + '</b>' +
+          '<span class="stline-tag">' + esc(lbl) + '</span>' +
+          (ev.at ? '<span class="htime">' + esc(hm(ev.at)) + '</span>' : '') + '</div>' +
+          (ev.text ? '<div class="stline-txt">' + esc(ev.text) + '</div>' : '') +
+          '</div>';
+      }
+      html += '</div>';
+    }
+    if (sh.files && sh.files.length) {
+      html += '<div class="stline-files muted">📄 ' + sh.files.length + ' arquivo(s) registrados na sessão</div>';
+    }
+    return html + '</div>';
+  }
+
   function renderHandoffPanel(d) {
     if (!handoffUi.open) return '';
     var tools = ['Claude Code', 'Codex', 'Gemini', 'Ollama'], i;
@@ -622,6 +671,7 @@
       }
     }
     html += '</div>';
+    html += renderSharedTimeline(d);
     // Organizar sessão: fixar no topo, apelido e grupo (salvo no Hub em data/session-meta.json)
     html += '<div class="panel smeta-box"><h2>Organizar sessão</h2>' +
       '<div class="row smeta-row">' +

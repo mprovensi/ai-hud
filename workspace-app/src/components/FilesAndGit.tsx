@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, Code2, FileCode2, Folder, FolderPlus, GitBranch, GitCommitHorizontal, RefreshCw } from 'lucide-react';
+import { ChevronLeft, Code2, FileCode2, Folder, FolderOpen, FolderPlus, GitBranch, GitCommitHorizontal, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../api';
+import { getDesktopInfo, isLocalDesktopMachine, revealInExplorerNative, trashPathNative, type DesktopInfo } from '../desktopBridge';
 import { Badge, Button, EmptyState } from '../ui';
 import type { FsEntry, GitInfo } from '../types';
 
@@ -22,6 +23,44 @@ export function FilesAndGit({ cwd, machine = '', onNotify }: Props) {
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [openingVsCode, setOpeningVsCode] = useState(false);
+  const [desktopInfo, setDesktopInfo] = useState<DesktopInfo | null>(null);
+  const [trashing, setTrashing] = useState(false);
+
+  const isLocalDesktop = isLocalDesktopMachine(desktopInfo, machine);
+
+  useEffect(() => {
+    let alive = true;
+    getDesktopInfo().then((info) => {
+      if (alive) setDesktopInfo(info);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  async function revealInExplorer(relPath?: string) {
+    if (!cwd || !isLocalDesktop) return;
+    try {
+      await revealInExplorerNative(cwd, relPath);
+    } catch (e) {
+      onNotify((e as Error).message, true);
+    }
+  }
+
+  async function trashSelectedFile() {
+    if (!cwd || !selectedFile || !isLocalDesktop || trashing) return;
+    if (!window.confirm(`Enviar "${selectedFile}" para a Lixeira do Windows?`)) return;
+    setTrashing(true);
+    try {
+      await trashPathNative(cwd, selectedFile);
+      onNotify(`"${selectedFile}" enviado para a Lixeira.`);
+      setSelectedFile('');
+      setPreview(null);
+      await Promise.all([loadDir(dir), loadGit()]);
+    } catch (e) {
+      onNotify(typeof e === 'string' ? e : (e as Error).message, true);
+    } finally {
+      setTrashing(false);
+    }
+  }
 
   async function openProjectInVsCode() {
     if (!cwd || openingVsCode) return;
@@ -127,6 +166,15 @@ export function FilesAndGit({ cwd, machine = '', onNotify }: Props) {
           </Badge>
         )}
         <div className="ds-row" style={{ marginLeft: 'auto' }}>
+          {isLocalDesktop && (
+            <Button
+              size="sm"
+              onClick={() => revealInExplorer()}
+              title={`Abrir ${cwd} no Explorer`}
+            >
+              <FolderOpen size={13} /> Explorer
+            </Button>
+          )}
           <Button
             size="sm"
             disabled={openingVsCode}
@@ -225,9 +273,33 @@ export function FilesAndGit({ cwd, machine = '', onNotify }: Props) {
             <>
               <div className="toolbar" style={{ marginBottom: 8 }}>
                 <span className="mono ell" style={{ fontSize: 12.5 }}>{selectedFile}</span>
-                <div className="seg" style={{ marginLeft: 'auto' }}>
-                  <button className={mode === 'diff' ? 'on' : ''} onClick={() => openPreview(selectedFile, 'diff')}>Diff</button>
-                  <button className={mode === 'content' ? 'on' : ''} onClick={() => openPreview(selectedFile, 'content')}>Arquivo</button>
+                <div className="ds-row" style={{ marginLeft: 'auto', gap: 6 }}>
+                  {isLocalDesktop && (
+                    <>
+                      <button
+                        className="btn btn-sm btn-icon"
+                        onClick={() => revealInExplorer(selectedFile)}
+                        title="Mostrar arquivo no Windows Explorer"
+                        aria-label="Mostrar no Explorer"
+                      >
+                        <FolderOpen size={13} />
+                      </button>
+                      <button
+                        className="btn btn-sm btn-icon"
+                        disabled={trashing}
+                        onClick={trashSelectedFile}
+                        title="Enviar arquivo para a Lixeira do Windows"
+                        aria-label="Enviar para a Lixeira"
+                        style={{ color: 'var(--danger, #e57373)' }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </>
+                  )}
+                  <div className="seg">
+                    <button className={mode === 'diff' ? 'on' : ''} onClick={() => openPreview(selectedFile, 'diff')}>Diff</button>
+                    <button className={mode === 'content' ? 'on' : ''} onClick={() => openPreview(selectedFile, 'content')}>Arquivo</button>
+                  </div>
                 </div>
               </div>
               {preview?.fallback === 'no-diff' && (

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronRight, Folder, FolderOpen, FolderPlus, FolderSearch, Monitor, Star } from 'lucide-react';
 import { api } from '../api';
+import { getDesktopInfo, isLocalDesktopMachine, pickFolderNative } from '../desktopBridge';
 import type { FsEntry, MachineCaps, WorkspaceEntity } from '../types';
 
 interface Props {
@@ -146,7 +147,19 @@ export function FolderPicker({
     }
     setPickingNative(true);
     try {
-      const r = await api.pickFolder({ machine: currentMachine?.name, initialDir: cwd.trim() || undefined });
+      // No app Desktop Tauri, quando a máquina alvo é a própria máquina local, usa rfd nativo instantâneo (sem abrir PowerShell)
+      const desktopInfo = await getDesktopInfo();
+      let r: { ok: boolean; path: string; canceled: boolean } | null = null;
+      if (isLocalDesktopMachine(desktopInfo, currentMachine?.name)) {
+        try {
+          r = await pickFolderNative(cwd.trim() || undefined);
+        } catch {
+          r = null;
+        }
+      }
+      if (!r) {
+        r = await api.pickFolder({ machine: currentMachine?.name, initialDir: cwd.trim() || undefined });
+      }
       if (!r.canceled && r.path) {
         setBrowseBase('');
         setBrowseRel('');

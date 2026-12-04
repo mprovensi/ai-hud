@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -13,6 +13,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -32,11 +33,38 @@ struct PeerConfig {
 
 #[derive(Debug, Deserialize, Default)]
 struct HudConfig {
+    name: Option<String>,
     port: Option<u16>,
     token: Option<String>,
     #[serde(rename = "primaryHubUrl")]
     primary_hub_url: Option<String>,
+    #[serde(rename = "desktopShortcut")]
+    desktop_shortcut: Option<String>,
     peers: Option<Vec<PeerConfig>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopInfo {
+    desktop: bool,
+    platform: String,
+    local_machine: String,
+    shortcut: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PickFolderResult {
+    ok: bool,
+    path: String,
+    canceled: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrashResult {
+    ok: bool,
+    trashed: String,
 }
 
 #[derive(Clone)]
@@ -58,6 +86,8 @@ struct RuntimeState {
     local: TargetUrls,
     local_port: u16,
     local_token: String,
+    local_machine: String,
+    shortcut_label: Mutex<Option<String>>,
     mode: Mutex<ActiveMode>,
     pinned_local: Mutex<bool>,
 }
@@ -420,11 +450,270 @@ fn extract_open_url_arg(args: &[String]) -> Option<String> {
     None
 }
 
+fn detect_local_machine(cfg: &HudConfig) -> String {
+    if let Some(ref name) = cfg.name {
+        let clean = name.trim();
+        if !clean.is_empty() {
+            return clean.to_string();
+        }
+    }
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+fn strip_windows_verbatim(path: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let s = path.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{}", rest));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn is_protected_for_trash(rel_path: &str) -> bool {
+    let norm = rel_path.replace('\\', "/").to_lowercase();
+    let segs: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty() {
+        return true;
+    }
+    if segs.iter().any(|&s| s == ".git" || s == ".ai-workspace" || s == ".ai-memory") {
+        return true;
+    }
+    if let Some(last) = segs.last() {
+        if *last == ".env"
+            || last.starts_with(".env.")
+            || last.ends_with(".key")
+            || last.ends_with(".pem")
+            || last.ends_with(".p12")
+            || last.starts_with("id_rsa")
+            || *last == "config.json"
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn resolve_contained_project_path(cwd: &str, rel_path: &str) -> Result<PathBuf, String> {
+    let clean_cwd = cwd.trim();
+    let clean_rel = rel_path.trim().replace('\\', "/");
+    if clean_cwd.is_empty() || clean_rel.is_empty() {
+        return Err("Caminho do projeto ou arquivo inválido.".to_string());
+    }
+    if clean_rel.contains('\0')
+        || clean_rel.starts_with('/')
+        || clean_rel.contains(':')
+    {
+        return Err("Caminho relativo inválido.".to_string());
+    }
+
+    let real_cwd = fs::canonicalize(clean_cwd)
+        .map_err(|_| "Pasta do projeto não encontrada nesta máquina.".to_string())?;
+    if !real_cwd.is_dir() {
+        return Err("Pasta do projeto inválida.".to_string());
+    }
+
+    let mut joined = real_cwd.clone();
+    let mut depth = 0usize;
+    for comp in Path::new(&clean_rel).components() {
+        match comp {
+            Component::Normal(part) => {
+                joined.push(part);
+                depth += 1;
+            }
+            Component::CurDir => {}
+            _ => return Err("Caminho relativo contém segmento proibido.".to_string()),
+        }
+    }
+    if depth == 0 {
+        return Err("Não é permitido operar na raiz do projeto.".to_string());
+    }
+    if fs::symlink_metadata(&joined).is_err() {
+        return Err("Arquivo ou pasta não encontrado.".to_string());
+    }
+
+    let real_target = fs::canonicalize(&joined)
+        .map_err(|_| "Não foi possível resolver o destino.".to_string())?;
+    if !real_target.starts_with(&real_cwd) || real_target == real_cwd {
+        return Err("Destino fora da pasta do projeto (bloqueado por segurança).".to_string());
+    }
+    Ok(strip_windows_verbatim(&real_target))
+}
+
+fn toggle_workspace_window(app: &AppHandle) {
+    let rt = app.state::<Arc<RuntimeState>>();
+    let (_, target) = rt.active_target();
+    let title = window_title("AI Workspace", &target.label);
+    if let Some(win) = app.get_webview_window("workspace") {
+        let visible = win.is_visible().unwrap_or(false);
+        let minimized = win.is_minimized().unwrap_or(false);
+        let focused = win.is_focused().unwrap_or(false);
+        if visible && !minimized && focused {
+            let _ = win.hide();
+        } else {
+            let _ = win.set_title(&title);
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+        }
+    } else {
+        open_or_focus_window(app, "workspace", &title, &target.workspace, 1360.0, 860.0);
+    }
+}
+
+fn register_global_shortcut(app: &AppHandle, configured: Option<&str>) -> Option<String> {
+    let env_val = std::env::var("AI_HUD_SHORTCUT").ok();
+    let raw_pref = env_val
+        .as_deref()
+        .or(configured)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(pref) = raw_pref {
+        if pref.eq_ignore_ascii_case("none") || pref.eq_ignore_ascii_case("off") {
+            return None;
+        }
+        if app.global_shortcut().register(pref).is_ok() {
+            return Some(pref.to_string());
+        }
+    }
+
+    for candidate in ["Ctrl+Alt+Space", "Ctrl+Shift+Alt+Space"] {
+        if app.global_shortcut().register(candidate).is_ok() {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn desktop_info(state: tauri::State<'_, Arc<RuntimeState>>) -> DesktopInfo {
+    let shortcut = state
+        .shortcut_label
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    DesktopInfo {
+        desktop: true,
+        platform: std::env::consts::OS.to_string(),
+        local_machine: state.local_machine.clone(),
+        shortcut,
+    }
+}
+
+#[tauri::command]
+async fn pick_folder_native(initial_dir: Option<String>) -> Result<PickFolderResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Selecionar pasta do projeto");
+        if let Some(dir) = initial_dir {
+            let clean = dir.trim();
+            if !clean.is_empty() {
+                let p = PathBuf::from(clean);
+                if p.is_dir() {
+                    dialog = dialog.set_directory(p);
+                }
+            }
+        }
+        match dialog.pick_folder() {
+            Some(picked) => Ok(PickFolderResult {
+                ok: true,
+                path: strip_windows_verbatim(&picked).to_string_lossy().to_string(),
+                canceled: false,
+            }),
+            None => Ok(PickFolderResult {
+                ok: true,
+                path: String::new(),
+                canceled: true,
+            }),
+        }
+    })
+    .await
+    .map_err(|e| format!("Falha ao abrir seletor nativo: {}", e))?
+}
+
+#[tauri::command]
+async fn trash_path_native(cwd: String, rel_path: String) -> Result<TrashResult, String> {
+    if is_protected_for_trash(&rel_path) {
+        return Err("Arquivo protegido não pode ser enviado para a Lixeira.".to_string());
+    }
+    let target = resolve_contained_project_path(&cwd, &rel_path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        trash::delete(&target).map_err(|e| format!("Falha ao mover para a Lixeira: {}", e))?;
+        Ok(TrashResult {
+            ok: true,
+            trashed: rel_path,
+        })
+    })
+    .await
+    .map_err(|e| format!("Falha ao mover para a Lixeira: {}", e))?
+}
+
+#[tauri::command]
+fn reveal_in_explorer(cwd: String, rel_path: Option<String>) -> Result<bool, String> {
+    let target = match rel_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(rel) => resolve_contained_project_path(&cwd, rel)?,
+        None => {
+            let real_cwd = fs::canonicalize(cwd.trim())
+                .map_err(|_| "Pasta do projeto não encontrada nesta máquina.".to_string())?;
+            if !real_cwd.is_dir() {
+                return Err("Pasta do projeto inválida.".to_string());
+            }
+            strip_windows_verbatim(&real_cwd)
+        }
+    };
+    let select_file = rel_path.as_deref().map(str::trim).map(|s| !s.is_empty()).unwrap_or(false);
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("explorer.exe");
+        if select_file {
+            cmd.arg(format!("/select,{}", target.to_string_lossy()));
+        } else {
+            cmd.arg(target.as_os_str());
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Falha ao abrir o Explorer: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = Command::new("open");
+        if select_file {
+            cmd.arg("-R");
+        }
+        cmd.arg(target.as_os_str());
+        cmd.spawn()
+            .map_err(|e| format!("Falha ao abrir o Finder: {}", e))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = if select_file {
+            target.parent().unwrap_or(&target)
+        } else {
+            target.as_path()
+        };
+        Command::new("xdg-open")
+            .arg(dir.as_os_str())
+            .spawn()
+            .map_err(|e| format!("Falha ao abrir gerenciador de arquivos: {}", e))?;
+    }
+    Ok(true)
+}
+
 fn main() {
     let startup_args: Vec<String> = std::env::args().collect();
     let initial_open_url = extract_open_url_arg(&startup_args);
     let root = find_repo_root();
     let cfg = read_hud_config(root.as_deref());
+    let local_machine = detect_local_machine(&cfg);
+    let configured_shortcut = cfg.desktop_shortcut.clone();
     let (primary, local, local_port, local_token) = build_endpoints(&cfg);
 
     let managed = ManagedServer {
@@ -436,6 +725,8 @@ fn main() {
         local,
         local_port,
         local_token,
+        local_machine,
+        shortcut_label: Mutex::new(None),
         mode: Mutex::new(ActiveMode::Local),
         pinned_local: Mutex::new(false),
     });
@@ -466,6 +757,21 @@ fn main() {
             open_or_focus_window(app, "workspace", &title, &target.workspace, 1360.0, 860.0);
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle_workspace_window(app);
+                    }
+                })
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            desktop_info,
+            pick_folder_native,
+            trash_path_native,
+            reveal_in_explorer
+        ])
         .on_window_event(|window, event| {
             if window.label() == "workspace" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -569,7 +875,15 @@ fn main() {
                 });
             }
 
-            let open_ws = MenuItem::with_id(app, "open_workspace", "Abrir AI Workspace", true, None::<&str>)?;
+            let active_shortcut = register_global_shortcut(app.handle(), configured_shortcut.as_deref());
+            if let Ok(mut g) = runtime_setup.shortcut_label.lock() {
+                *g = active_shortcut.clone();
+            }
+            let open_ws_label = match active_shortcut.as_deref() {
+                Some(sc) => format!("Mostrar / Ocultar AI Workspace ({})", sc),
+                None => "Abrir AI Workspace".to_string(),
+            };
+            let open_ws = MenuItem::with_id(app, "open_workspace", open_ws_label, true, None::<&str>)?;
             let open_hud = MenuItem::with_id(app, "open_sessions", "Abrir Sessões HUD (2ª janela)", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let use_vps = MenuItem::with_id(

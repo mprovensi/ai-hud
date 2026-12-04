@@ -317,7 +317,7 @@ data/workspace/  (ou caminho em config.json -> workspaceDir)
 - [x] Casca Rust em `workspace-desktop/` (`Tauri 2`, `WebView2`, `single-instance`, `window-state`, `tray-icon`).
 - [x] Conecta-se ao `ai-hud` local (`127.0.0.1:8787`) ou remoto (VPS/Tailscale), iniciando o serviço local se necessário.
 - [x] Suporte a **múltiplas janelas independentes** (ex.: janela *Workspace/Memória* em um monitor e *Sessões/Chat* em outro — mesmo padrão do `mr-mak-workspace`).
-- [ ] Interações nativas extras de desktop Windows (`rfd`, `trash`, atalhos globais) + compilação `.exe` NSIS após instalar Rustup/MSVC.
+- [x] Interações nativas extras de desktop Windows (`rfd` seletor nativo instantâneo, `trash` Lixeira do Windows, `reveal_in_explorer` e atalho global `Ctrl+Alt+Space`) + compilação `.exe` Windows.
 - [x] Micro-servidor MCP local do `ai-hud` (`integrations/mcp/memory-server.js`) expondo `memory_search`, `memory_read` e `workspace_list` para consultas sob demanda na memória fria.
 
 ### Fase 4 — Sync Multi-Máquina 24/7 & Experiência Mobile Aprimorada
